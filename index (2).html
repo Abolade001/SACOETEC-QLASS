@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DLAMS Prototype</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+:root{--bg:#f6f7f4;--card:#fff;--tx:#18211c;--mu:#66726b;--ac:#0f7a4d;--ac2:#e6f4ec;--bad:#b3261e;--bd:#dde3de;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121714;--card:#1b231e;--tx:#e8eee9;--mu:#98a59d;--ac:#3ecf8e;--ac2:#1d3328;--bad:#ff8a80;--bd:#2c382f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 10px}
+.sub{color:var(--mu);font-size:13px;margin:2px 0 14px}
+.grid{display:grid;gap:14px;grid-template-columns:1fr 1fr}@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+button,select,input{font:inherit;color:inherit;border:1px solid var(--bd);background:var(--card);border-radius:8px;padding:8px 10px}
+button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.code{font:700 40px/1 ui-monospace,Menlo,monospace;letter-spacing:8px;color:var(--ac)}
+.timer{font:600 22px ui-monospace,monospace}
+#qr{background:#fff;padding:8px;border-radius:8px;display:inline-block}
+.msg{padding:9px 11px;border-radius:8px;font-size:14px;margin-top:8px;background:var(--ac2)}.msg.bad{background:transparent;border:1px solid var(--bad);color:var(--bad)}
+.tr{display:grid;grid-template-columns:24px 1fr 52px 70px;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--bd);font-size:14px}
+.bar{height:6px;border-radius:3px;background:var(--bd);grid-column:2/5;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}.bar i.l{background:var(--bad)}
+.tag{font-size:11px;padding:2px 6px;border-radius:6px;background:var(--ac2);color:var(--ac);text-align:center}.tag.l{background:transparent;border:1px solid var(--bad);color:var(--bad)}
+.mu{color:var(--mu);font-size:13px}
+</style></head><body><main>
+<h1>DLAMS · Digital Lecture Attendance</h1>
+<p class="sub">SACOETEC prototype · ENG 301 · English Dept, 300 Level · demo data, runs in your browser</p>
+<div class="grid">
+<section class="card"><h2>Lecturer / HOC panel</h2>
+<div class="row"><label>Window (min) <input id="win" type="number" value="15" min="1" max="60" style="width:70px"></label>
+<button class="p" id="start">Start lecture</button></div>
+<div id="live" style="display:none">
+<div class="row"><div id="qr"></div><div><div class="mu">Class code</div><div class="code" id="code">----</div><div class="mu">Time left</div><div class="timer" id="tm">--:--</div></div></div>
+<div class="row"><button id="pause">Pause</button><button id="stop">Stop &amp; finalise</button></div>
+<div class="mu">Marked this session: <b id="cnt">0</b></div>
+<div class="row"><select id="man"></select><button id="manb">Mark by hand</button></div>
+</div><div id="lmsg"></div></section>
+
+<section class="card"><h2>Student phone (simulator)</h2>
+<div class="row"><select id="stu"></select></div>
+<div class="row"><label class="mu">Phone <select id="dev"><option value="P1">Own phone</option><option value="P2">Someone else’s phone</option></select></label>
+<label class="mu">Location <select id="loc"><option value="12">Inside classroom (12 m)</option><option value="180">Outside, hostel (180 m)</option></select></label></div>
+<div class="row"><input id="ci" inputmode="numeric" maxlength="4" placeholder="4-digit code" style="width:130px"><button class="p" id="cb">Submit code</button><button id="sb">Scan QR</button></div>
+<div class="row"><button id="rs" style="display:none">Request phone reset</button></div>
+<div id="smsg"></div>
+<p class="mu">Rules checked on every mark: session live, correct code, within 50 m radius, phone matches the one bound to the account, not already marked.</p></section>
+</div>
+
+<section class="card" style="margin-top:14px"><h2>Attendance register · highest to lowest</h2>
+<div class="mu" id="held"></div><div id="reg"></div></section>
+</main>
+<script>
+const RADIUS=50,NEED=.75;
+let held=8,S=null,tick=null;
+const stu=[["20/ENG/001","Adeola Bakare",8],["20/ENG/002","Chinedu Okafor",7],["20/ENG/003","Fatima Yusuf",6],["20/ENG/004","Tobi Adeyemi",5],["20/ENG/005","Ngozi Eze",4],["20/ENG/006","Segun Lawal",3]].map(a=>({m:a[0],n:a[1],a:a[2],dev:"P1"}));
+const $=id=>document.getElementById(id);
+const opts=stu.map((s,i)=>`<option value="${i}">${s.n} (${s.m})</option>`).join("");
+$("stu").innerHTML=opts;$("man").innerHTML=opts;
+const say=(id,t,bad)=>{$(id).innerHTML=t?`<div class="msg${bad?" bad":""}">${t}</div>`:""};
+function reg(){
+ $("held").textContent=`Lectures held: ${held} · eligibility threshold: 75%`;
+ $("reg").innerHTML=[...stu].sort((x,y)=>y.a-x.a).map((s,i)=>{const p=held?Math.round(s.a/held*100):0,ok=p>=NEED*100;
+ return `<div class="tr"><span class="mu">${i+1}</span><span>${s.n}<br><span class="mu">${s.m}</span></span><span>${s.a}/${held}</span><span class="tag${ok?"":" l"}">${p}% ${ok?"✓":"✗"}</span><div class="bar"><i class="${ok?"":"l"}" style="width:${p}%"></i></div></div>`}).join("");
+}
+function fmt(ms){const s=Math.max(0,Math.ceil(ms/1000));return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")}
+function render(){
+ if(!S)return;
+ const left=S.end-Date.now();
+ if(left<=0&&!S.paused){$("tm").textContent="00:00";say("lmsg","Window closed. Press Stop &amp; finalise to save.",true);return}
+ $("tm").textContent=S.paused?"paused":fmt(left);$("cnt").textContent=S.marked.size;
+}
+$("start").onclick=()=>{
+ if(S)return say("lmsg","A lecture is already running.",true);
+ const code=String(Math.floor(1000+Math.random()*9000));
+ S={code,end:Date.now()+(+$("win").value||15)*60000,paused:false,marked:new Set()};
+ $("live").style.display="block";$("code").textContent=code;$("qr").innerHTML="";
+ try{new QRCode($("qr"),{text:"DLAMS:ENG301:"+code,width:140,height:140})}catch(e){$("qr").textContent="QR unavailable"}
+ say("lmsg","Lecture live. Announce the code or show the QR.");tick=setInterval(render,1000);render();
+};
+$("pause").onclick=()=>{if(!S)return;if(S.paused){S.end=Date.now()+S.left;S.paused=false;$("pause").textContent="Pause"}else{S.left=S.end-Date.now();S.paused=true;$("pause").textContent="Resume"}render()};
+$("stop").onclick=()=>{if(!S)return;stu.forEach((s,i)=>{if(S.marked.has(i))s.a++});held++;const n=S.marked.size;clearInterval(tick);S=null;$("live").style.display="none";say("lmsg",`Finalised. ${n} students marked. Lecture ${held} saved.`);reg()};
+$("manb").onclick=()=>{if(!S)return;S.marked.add(+$("man").value);render();say("lmsg","Marked by hand (in the full app this waits for lecturer approval if done by an HOC).")};
+function attempt(mode){
+ const i=+$("stu").value,s=stu[i];$("rs").style.display="none";
+ if(!S)return say("smsg","No active lecture right now.",true);
+ if(S.paused||S.end<=Date.now())return say("smsg","This session is not accepting marks.",true);
+ if(mode==="code"&&$("ci").value!==S.code)return say("smsg","Wrong code.",true);
+ if(+$("loc").value>RADIUS)return say("smsg",`You are ${$("loc").value} m from the classroom. Marking needs you within ${RADIUS} m.`,true);
+ if($("dev").value!==s.dev){$("rs").style.display="inline-block";return say("smsg","Marking is locked on this phone. Your account is bound to a different phone.",true)}
+ if(S.marked.has(i))return say("smsg","You are already marked for this lecture.");
+ S.marked.add(i);render();say("smsg",`Attendance recorded for ${s.n}. ✓`);
+}
+$("cb").onclick=()=>attempt("code");$("sb").onclick=()=>attempt("qr");
+$("rs").onclick=()=>{const s=stu[+$("stu").value];s.dev=$("dev").value;$("rs").style.display="none";say("smsg","Phone reset done. This phone is now bound to your account (the real app sends this to the admin or HOD for approval).")};
+reg();
+</script></body></html>
