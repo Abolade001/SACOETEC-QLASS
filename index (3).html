@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DLAMS · SACOETEC</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--tx:#1d2a4a;--mu:#6b7794;--navy:#2f4f95;--navy2:#e8eefb;--gold:#e6b93f;--gold2:#fdf3d6;--bad:#c0463d;--bd:#e0e6f2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#141a2b;--card:#1d2540;--tx:#e9eefb;--mu:#9aa6c4;--navy:#7d9be0;--navy2:#26335c;--gold:#f0c85a;--gold2:#3a3220;--bad:#ff8f84;--bd:#2f3a63}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:var(--navy);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px;border-bottom:4px solid var(--gold)}
+.logo{width:42px;height:42px;border-radius:50%;background:#fff;color:var(--navy);display:grid;place-items:center;font-weight:800;font-size:11px;border:2px solid var(--gold);flex:none}
+header b{display:block;font-size:16px;line-height:1.2}header span{font-size:12px;opacity:.85}
+main{max-width:960px;margin:0 auto;padding:14px 12px 30px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:16px;margin-bottom:12px}
+h2{font-size:18px;margin:0 0 4px}.mu{color:var(--mu);font-size:13px}
+input{width:100%;padding:12px;margin:6px 0;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:inherit}
+.btn{padding:12px 16px;border-radius:10px;border:1px solid var(--gold);background:var(--gold);color:#3b2d00;font:600 15px inherit;font-family:inherit;cursor:pointer;width:100%}
+.btn.s{width:auto;background:rgba(255,255,255,.15);color:#fff;border-color:rgba(255,255,255,.4);padding:6px 12px;font-size:13px;margin-left:auto}
+.err{color:var(--bad);font-size:14px;margin-top:8px}
+.login{max-width:380px;margin:28px auto}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}@media(max-width:700px){.tiles{grid-template-columns:1fr}}
+.tile{border-radius:16px;padding:16px;background:var(--card);border:1px solid var(--bd);border-top:5px solid var(--navy)}
+.tile:nth-child(2){border-top-color:var(--gold)}.tile:nth-child(3){border-top-color:#6aa7a0}
+.tile big{display:block;font-size:26px;font-weight:800;color:var(--navy)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chips span{background:var(--navy2);color:var(--navy);font-size:12px;padding:3px 9px;border-radius:10px}
+.badge{display:inline-block;background:var(--gold2);color:#7a5a00;font-size:12px;font-weight:700;padding:2px 10px;border-radius:12px;margin-top:4px}
+</style></head><body>
+<header><div class="logo">LOGO</div><div><b>SACOETEC Attendance</b><span>DLAMS v3</span></div><button class="btn s" id="out" style="display:none">Sign out</button></header>
+<main id="app"><div class="card mu">Loading…</div></main>
+<script>
+const sb=supabase.createClient("https://qnleaiiohaalazalygam.supabase.co","sb_publishable_nOGFnRzRIwPopzXoSCHUUQ_OEZMCWls");
+const $=id=>document.getElementById(id),app=$("app");
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ROLE={admin:"Administrator",dean:"Dean",sub_dean:"Sub-Dean",hod:"Head of Department",lecturer:"Lecturer",student:"Student"};
+
+function login(msg){
+ $("out").style.display="none";
+ app.innerHTML=`<div class="card login"><h2>Sign in</h2><div class="mu">Use the email and password for your DLAMS account.</div>
+ <input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+ <button class="btn" id="go" style="margin-top:8px">Sign in</button><div class="err" id="er">${esc(msg||"")}</div></div>`;
+ $("go").onclick=async()=>{
+  $("er").textContent="";$("go").disabled=true;
+  const {error}=await sb.auth.signInWithPassword({email:$("em").value.trim(),password:$("pw").value});
+  $("go").disabled=false;
+  if(error)$("er").textContent=error.message;else boot();
+ };
+}
+
+async function home(user){
+ $("out").style.display="block";
+ const {data:p,error}=await sb.from("profiles").select("*").eq("id",user.id).maybeSingle();
+ if(error)return app.innerHTML=`<div class="card"><h2>Something went wrong</h2><div class="err">${esc(error.message)}</div></div>`;
+ if(!p)return app.innerHTML=`<div class="card"><h2>No profile yet</h2><div class="mu">You are signed in, but no DLAMS profile is attached to this account.</div></div>`;
+ const head=`<div class="card"><h2>${esc(p.full_name)}</h2><div class="mu">${esc(user.email)}</div><span class="badge">${esc(ROLE[p.role]||p.role)}</span></div>`;
+ if(p.role!=="admin")return app.innerHTML=head+`<div class="card"><h2>Your dashboard is coming next</h2><div class="mu">The ${esc(ROLE[p.role])} screen is not built yet.</div></div>`;
+ const {data:pr,error:e2}=await sb.from("programmes").select("id,code,name,schools(id,name),levels(id,label)").order("name");
+ if(e2)return app.innerHTML=head+`<div class="card err">${esc(e2.message)}</div>`;
+ app.innerHTML=head+`<div class="card"><h2>Programmes</h2><div class="mu">Each programme has its own schools, levels and sign-up questions.</div></div>
+ <div class="tiles">${pr.map(x=>`<div class="tile"><h2>${esc(x.name)}</h2><big>${x.schools.length}</big><span class="mu">schools</span>
+ <div class="chips">${x.levels.sort((a,b)=>a.label-b.label).map(l=>`<span>${esc(l.label)} level</span>`).join("")}</div></div>`).join("")}</div>`;
+}
+
+async function boot(){
+ const {data:{session}}=await sb.auth.getSession();
+ session?home(session.user):login();
+}
+$("out").onclick=async()=>{await sb.auth.signOut();login()};
+boot();
+</script></body></html>
