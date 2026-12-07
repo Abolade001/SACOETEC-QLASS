@@ -23,7 +23,7 @@ input{width:100%;padding:12px;margin:6px 0;border:1px solid var(--bd);border-rad
 .tile:nth-child(2){border-top-color:var(--gold)}.tile:nth-child(3){border-top-color:#6aa7a0}
 .tile big{display:block;font-size:26px;font-weight:800;color:var(--navy)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chips span{background:var(--navy2);color:var(--navy);font-size:12px;padding:3px 9px;border-radius:10px}
-.badge{display:inline-block;background:var(--gold2);color:#7a5a00;font-size:12px;font-weight:700;padding:2px 10px;border-radius:12px;margin-top:4px}
+select{width:100%;padding:12px;margin:4px 0;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:inherit}.it{padding:9px 0;border-top:1px solid var(--bd)}.badge{display:inline-block;background:var(--gold2);color:#7a5a00;font-size:12px;font-weight:700;padding:2px 10px;border-radius:12px;margin-top:4px}
 </style></head><body>
 <header><div class="logo">LOGO</div><div><b>SACOETEC Attendance</b><span>DLAMS v3</span></div><button class="btn s" id="out" style="display:none">Sign out</button></header>
 <main id="app"><div class="card mu">Loading…</div></main>
@@ -53,11 +53,52 @@ async function home(user){
  if(!p)return app.innerHTML=`<div class="card"><h2>No profile yet</h2><div class="mu">You are signed in, but no DLAMS profile is attached to this account.</div></div>`;
  const head=`<div class="card"><h2>${esc(p.full_name)}</h2><div class="mu">${esc(user.email)}</div><span class="badge">${esc(ROLE[p.role]||p.role)}</span></div>`;
  if(p.role!=="admin")return app.innerHTML=head+`<div class="card"><h2>Your dashboard is coming next</h2><div class="mu">The ${esc(ROLE[p.role])} screen is not built yet.</div></div>`;
- const {data:pr,error:e2}=await sb.from("programmes").select("id,code,name,schools(id,name),levels(id,label)").order("name");
- if(e2)return app.innerHTML=head+`<div class="card err">${esc(e2.message)}</div>`;
- app.innerHTML=head+`<div class="card"><h2>Programmes</h2><div class="mu">Each programme has its own schools, levels and sign-up questions.</div></div>
- <div class="tiles">${pr.map(x=>`<div class="tile"><h2>${esc(x.name)}</h2><big>${x.schools.length}</big><span class="mu">schools</span>
- <div class="chips">${x.levels.sort((a,b)=>a.label-b.label).map(l=>`<span>${esc(l.label)} level</span>`).join("")}</div></div>`).join("")}</div>`;
+ return admin(head);
+}
+
+let DATA=[],HEAD="";
+const opts=(a,v,t)=>a.map(x=>`<option value="${esc(x[v])}">${esc(x[t])}</option>`).join("");
+const fld=(l,h)=>`<label class="mu" style="display:block;margin-top:8px">${l}</label>${h}`;
+function wire(p,hasD,lvl){
+ const P=$(p+"p"),S=$(p+"s"),D=hasD?$(p+"d"):null;
+ const gen=()=>p==="c"&&$("ck").value==="general";
+ const fs=()=>{const pr=DATA.find(x=>x.id===P.value),s=pr&&pr.schools.find(x=>x.id===S.value);
+  if(D)D.innerHTML=s&&s.departments.length?opts(s.departments,"id","name"):'<option value="">(no departments yet)</option>';
+  if(lvl)$(p+"l").innerHTML=pr?pr.levels.map(l=>`<option>${esc(l.label)}</option>`).join(""):""};
+ const fp=()=>{const pr=DATA.find(x=>x.id===P.value);let sc=pr?pr.schools:[];if(gen())sc=sc.filter(s=>s.name==="School of Education");S.innerHTML=opts(sc,"id","name");fs()};
+ P.onchange=fp;S.onchange=fs;if(p==="c")$("ck").onchange=fp;fp();
+}
+async function admin(head){
+ HEAD=head;
+ const {data,error}=await sb.from("programmes").select("id,code,name,levels(label),schools(id,name,departments(id,name))").order("name");
+ if(error)return app.innerHTML=head+`<div class="card err">${esc(error.message)}</div>`;
+ DATA=data;
+ const {data:cs,error:ce}=await sb.from("courses").select("id,kind,level,study_mode,code,title,departments(name,schools(name,programmes(name)))").order("code").limit(200);
+ const P=`<select id="@p">${opts(DATA,"id","name")}</select>`,S='<select id="@s"></select>',D='<select id="@d"></select>';
+ const nd=x=>x.schools.reduce((a,s)=>a+s.departments.length,0);
+ app.innerHTML=head+`<div class="tiles">${DATA.map(x=>`<div class="tile"><h2>${esc(x.name)}</h2><big>${nd(x)}</big><span class="mu">departments in ${x.schools.length} schools</span>
+ <div class="chips">${[...x.levels].sort((a,b)=>a.label-b.label).map(l=>`<span>${esc(l.label)} level</span>`).join("")}</div></div>`).join("")}</div>
+ <div class="card" style="margin-top:12px"><h2>Add a department</h2>${fld("Programme",P.replace("@","d"))}${fld("School",S.replace("@","d"))}
+ ${fld("Department name",'<input id="dn" placeholder="e.g. English Language">')}
+ <button class="btn" id="db" style="margin-top:10px">Save department</button><div class="err" id="dm"></div></div>
+ <div class="card"><h2>Add a course</h2>
+ ${fld("Type",'<select id="ck"><option value="departmental">Departmental</option><option value="general">General (School of Education only)</option></select>')}
+ ${fld("Programme",P.replace("@","c"))}${fld("School",S.replace("@","c"))}${fld("Department",D.replace("@","c"))}
+ ${fld("Level",'<select id="cl"></select>')}
+ ${fld("Study mode",'<select id="cm"><option>Full-time</option><option>Part-time</option><option>Sandwich</option></select>')}
+ ${fld("Course code",'<input id="cc" placeholder="e.g. ENG 301">')}${fld("Course title",'<input id="ct" placeholder="e.g. Syntax">')}
+ <button class="btn" id="cb" style="margin-top:10px">Save course</button><div class="err" id="cm2"></div></div>
+ <div class="card"><h2>Courses (${cs?cs.length:0})</h2>${ce?`<div class="err">${esc(ce.message)}</div>`:""}
+ ${(cs||[]).map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<br><span class="mu">${esc(c.departments&&c.departments.name)} · ${esc(c.departments&&c.departments.schools&&c.departments.schools.programmes&&c.departments.schools.programmes.name)} · ${esc(c.level)} level · ${esc(c.kind)}</span></div>`).join("")||'<div class="mu">No courses yet.</div>'}</div>`;
+ wire("d",false,false);wire("c",true,true);
+ $("db").onclick=async()=>{const n=$("dn").value.trim(),s=$("ds").value;$("dm").textContent="";
+  if(!n||!s)return $("dm").textContent="Pick a school and type a name.";
+  $("db").disabled=true;const {error}=await sb.from("departments").insert({school_id:s,name:n});$("db").disabled=false;
+  error?$("dm").textContent=error.message:admin(HEAD)};
+ $("cb").onclick=async()=>{const r={kind:$("ck").value,department_id:$("cd").value,level:$("cl").value,study_mode:$("cm").value,code:$("cc").value.trim().toUpperCase(),title:$("ct").value.trim()};$("cm2").textContent="";
+  if(!r.department_id||!r.code||!r.title)return $("cm2").textContent="Pick a department and fill in the code and title.";
+  $("cb").disabled=true;const {error}=await sb.from("courses").insert(r);$("cb").disabled=false;
+  error?$("cm2").textContent=error.message:admin(HEAD)};
 }
 
 async function boot(){
