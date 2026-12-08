@@ -36,11 +36,12 @@ const ROLE={admin:"Administrator",dean:"Dean",sub_dean:"Sub-Dean",hod:"Head of D
 function login(msg){
  $("out").style.display="none";
  app.innerHTML=`<div class="card login"><h2>Sign in</h2><div class="mu">Use the email and password for your DLAMS account.</div>
- <input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
- <button class="btn" id="go" style="margin-top:8px">Sign in</button><div class="err" id="er">${esc(msg||"")}</div></div>`;
+ <input id="em" type="text" placeholder="Email or Staff ID" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+ <button class="btn" id="go" style="margin-top:8px">Sign in</button><div class="err" id="er">${esc(msg||"")}</div><div class="mu" id="su" style="margin-top:12px;cursor:pointer;text-decoration:underline">New here? Create an account</div></div>`;
+ $("su").onclick=()=>signup();
  $("go").onclick=async()=>{
   $("er").textContent="";$("go").disabled=true;
-  const {error}=await sb.auth.signInWithPassword({email:$("em").value.trim(),password:$("pw").value});
+  const {error}=await sb.auth.signInWithPassword({email:(v=>v.includes("@")?v:v.toLowerCase()+"@staff.dlams.app")($("em").value.trim()),password:$("pw").value});
   $("go").disabled=false;
   if(error)$("er").textContent=error.message;else boot();
  };
@@ -52,6 +53,8 @@ async function home(user){
  if(error)return app.innerHTML=`<div class="card"><h2>Something went wrong</h2><div class="err">${esc(error.message)}</div></div>`;
  if(!p)return app.innerHTML=`<div class="card"><h2>No profile yet</h2><div class="mu">You are signed in, but no DLAMS profile is attached to this account.</div></div>`;
  const head=`<div class="card"><h2>${esc(p.full_name)}</h2><div class="mu">${esc(user.email)}</div><span class="badge">${esc(ROLE[p.role]||p.role)}</span></div>`;
+ if(p.status==="pending"&&p.role!=="admin")return app.innerHTML=head+`<div class="card"><h2>Waiting for approval</h2><div class="mu">Your account was created. The administrator will approve it and set your role.</div></div>`;
+ if(p.must_change_password)return chpw();
  if(p.role!=="admin")return app.innerHTML=head+`<div class="card"><h2>Your dashboard is coming next</h2><div class="mu">The ${esc(ROLE[p.role])} screen is not built yet.</div></div>`;
  return admin(head);
 }
@@ -73,7 +76,8 @@ async function admin(head){
  const {data,error}=await sb.from("programmes").select("id,code,name,levels(label),schools(id,name,departments(id,name))").order("name");
  if(error)return app.innerHTML=head+`<div class="card err">${esc(error.message)}</div>`;
  DATA=data;
- const {data:cs,error:ce}=await sb.from("courses").select("id,kind,level,study_mode,code,title,departments(name,schools(name,programmes(name)))").order("code").limit(200);
+ const {data:st}=await sb.from("profiles").select("id,full_name,staff_id,role,department_id,also_lecturer").not("staff_id","is",null).order("staff_id");STAFF=st||[];
+ const {data:cs,error:ce}=await sb.from("courses").select("id,kind,level,study_mode,code,title,department_id,lecturer_id,departments(name,schools(name,programmes(name)))").order("code").limit(200);
  const P=`<select id="@p">${opts(DATA,"id","name")}</select>`,S='<select id="@s"></select>',D='<select id="@d"></select>';
  const nd=x=>x.schools.reduce((a,s)=>a+s.departments.length,0);
  app.innerHTML=head+`<div class="tiles">${DATA.map(x=>`<div class="tile"><h2>${esc(x.name)}</h2><big>${nd(x)}</big><span class="mu">departments in ${x.schools.length} schools</span>
@@ -89,8 +93,8 @@ async function admin(head){
  ${fld("Course code",'<input id="cc" placeholder="e.g. ENG 301">')}${fld("Course title",'<input id="ct" placeholder="e.g. Syntax">')}
  <button class="btn" id="cb" style="margin-top:10px">Save course</button><div class="err" id="cm2"></div></div>
  <div class="card"><h2>Courses (${cs?cs.length:0})</h2>${ce?`<div class="err">${esc(ce.message)}</div>`:""}
- ${(cs||[]).map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<br><span class="mu">${esc(c.departments&&c.departments.name)} · ${esc(c.departments&&c.departments.schools&&c.departments.schools.programmes&&c.departments.schools.programmes.name)} · ${esc(c.level)} level · ${esc(c.kind)}</span></div>`).join("")||'<div class="mu">No courses yet.</div>'}</div>`;
- wire("d",false,false);wire("c",true,true);
+ ${(cs||[]).map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<br><span class="mu">${esc(c.departments&&c.departments.name)} · ${esc(c.departments&&c.departments.schools&&c.departments.schools.programmes&&c.departments.schools.programmes.name)} · ${esc(c.level)} level · ${esc(c.kind)}</span>${lsel(c)}</div>`).join("")||'<div class="mu">No courses yet.</div>'}</div>`;
+ wire("d",false,false);wire("c",true,true);staffUI();
  $("db").onclick=async()=>{const n=$("dn").value.trim(),s=$("ds").value;$("dm").textContent="";
   if(!n||!s)return $("dm").textContent="Pick a school and type a name.";
   $("db").disabled=true;const {error}=await sb.from("departments").insert({school_id:s,name:n});$("db").disabled=false;
@@ -99,6 +103,65 @@ async function admin(head){
   if(!r.department_id||!r.code||!r.title)return $("cm2").textContent="Pick a department and fill in the code and title.";
   $("cb").disabled=true;const {error}=await sb.from("courses").insert(r);$("cb").disabled=false;
   error?$("cm2").textContent=error.message:admin(HEAD)};
+}
+
+function signup(){
+ $("out").style.display="none";
+ app.innerHTML=`<div class="card login"><h2>Create account</h2><div class="mu">For students only. Lecturers and staff are added by the administrator.</div>
+ <input id="fn" placeholder="Full name"><input id="ph" type="tel" placeholder="Phone number"><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password (6+ characters)">
+ <button class="btn" id="go" style="margin-top:8px">Create account</button><div class="err" id="er"></div><div class="mu" id="bk" style="margin-top:12px;cursor:pointer;text-decoration:underline">Back to sign in</div></div>`;
+ $("bk").onclick=()=>login();
+ $("go").onclick=async()=>{
+  const fn=$("fn").value.trim(),ph=$("ph").value.trim(),em=$("em").value.trim(),pw=$("pw").value;$("er").textContent="";
+  if(!fn||!em||pw.length<6)return $("er").textContent="Enter your name, email and a password of 6 or more characters.";
+  $("go").disabled=true;
+  const {data,error}=await sb.auth.signUp({email:em,password:pw});
+  if(error){$("go").disabled=false;return $("er").textContent=error.message}
+  if(!data.session){$("go").disabled=false;return $("er").textContent="Account created. Check your email to confirm it, then sign in."}
+  const {error:e2}=await sb.from("profiles").insert({id:data.user.id,full_name:fn,phone:ph,role:"student",status:"pending"});
+  if(e2){$("go").disabled=false;return $("er").textContent=e2.message}
+  boot();
+ };
+}
+let STAFF=[];
+const lsel=c=>`<select class="lc" data-id="${esc(c.id)}" style="margin-top:6px"><option value="">(no lecturer)</option>${STAFF.filter(s=>s.department_id===c.department_id&&(s.role==="lecturer"||s.also_lecturer)).map(s=>`<option value="${esc(s.id)}"${s.id===c.lecturer_id?" selected":""}>${esc(s.full_name)} (${esc(s.staff_id)})</option>`).join("")}</select>`;
+function chpw(){
+ app.innerHTML=`<div class="card login"><h2>Choose your own password</h2><div class="mu">You signed in with a temporary password. Set a new one to continue.</div>
+ <input id="n1" type="password" placeholder="New password (6+ characters)"><input id="n2" type="password" placeholder="Repeat new password">
+ <button class="btn" id="go" style="margin-top:8px">Save password</button><div class="err" id="er"></div></div>`;
+ $("go").onclick=async()=>{const a=$("n1").value;$("er").textContent="";
+  if(a.length<6||a==="12345678"||a!==$("n2").value)return $("er").textContent="Use 6 or more characters, not the temporary one, and type it twice the same.";
+  $("go").disabled=true;const {error}=await sb.auth.updateUser({password:a});
+  if(error){$("go").disabled=false;return $("er").textContent=error.message}
+  await sb.rpc("password_changed");boot()};
+}
+function staffUI(){
+ const dn=id=>{let n="";DATA.forEach(p=>p.schools.forEach(s=>s.departments.forEach(d=>{if(d.id===id)n=d.name+" · "+s.name})));return n};
+ const c=document.createElement("div");c.className="card";
+ c.innerHTML=`<h2>Add a lecturer or staff member</h2><div class="mu">DLAMS creates their ID. Temporary password: 12345678 (they must change it at first sign-in).</div>
+ ${fld("Full name",'<input id="sn" placeholder="e.g. Dr. A. Salami">')}${fld("Phone",'<input id="sh" type="tel">')}
+ ${fld("Role",'<select id="sr"><option value="lecturer">Lecturer</option><option value="hod">Head of Department</option><option value="dean">Dean</option><option value="sub_dean">Sub-Dean</option></select>')}
+ ${fld("Programme",`<select id="sp">${opts(DATA,"id","name")}</select>`)}${fld("School",'<select id="ss"></select>')}${fld("Department",'<select id="sd"></select>')}
+ <button class="btn" id="sb2" style="margin-top:10px">Create staff account</button><div class="err" id="sm"></div>
+ <h3 style="margin:16px 0 0">Staff (${STAFF.length})</h3>${STAFF.map(s=>`<div class="it"><b>${esc(s.staff_id)}</b> · ${esc(s.full_name)}<br><span class="mu">${esc(ROLE[s.role])} · ${esc(dn(s.department_id))}</span></div>`).join("")||'<div class="mu">No staff yet.</div>'}`;
+ app.appendChild(c);wire("s",true,false);
+ c.querySelector("#sb2").onclick=async()=>{
+  const nm=$("sn").value.trim(),dep=$("sd").value,role=$("sr").value,m=$("sm");m.style.color="";m.textContent="";
+  if(!nm||!dep)return m.textContent="Enter the name and pick a department.";
+  let sch=null,prg=null;DATA.forEach(p=>p.schools.forEach(s=>{if(s.departments.some(d=>d.id===dep)){sch=s.id;prg=p.id}}));
+  $("sb2").disabled=true;
+  const {data:sid,error:e0}=await sb.rpc("next_staff_id");
+  const fail=t=>{$("sb2").disabled=false;m.textContent=t};
+  if(e0||!sid)return fail(e0?e0.message:"Could not make an ID. Did you run dlams_patch1.sql?");
+  const sb2=supabase.createClient(sb.supabaseUrl,sb.supabaseKey,{auth:{persistSession:false,autoRefreshToken:false,storageKey:"dlams-tmp"}});
+  const {data:u,error:e1}=await sb2.auth.signUp({email:sid.toLowerCase()+"@staff.dlams.app",password:"12345678"});
+  if(e1||!u.user)return fail(e1?e1.message:"Sign-up failed.");
+  const {error:e2}=await sb.from("profiles").insert({id:u.user.id,role,full_name:nm,phone:$("sh").value.trim(),staff_id:sid,department_id:dep,school_id:sch,programme_id:prg,also_lecturer:true,status:"approved",must_change_password:true});
+  if(e2)return fail(e2.message);
+  await admin(HEAD);const n=document.createElement("div");n.className="card";n.style.border="2px solid var(--gold)";
+  n.innerHTML=`<h2>Created: ${esc(sid)}</h2><div class="mu">${esc(nm)} signs in with ID <b>${esc(sid)}</b> and password <b>12345678</b>, then chooses a new password.</div>`;app.insertBefore(n,app.children[1]);window.scrollTo(0,0);
+ };
+ app.querySelectorAll(".lc").forEach(s=>s.onchange=async()=>{const {error}=await sb.from("courses").update({lecturer_id:s.value||null}).eq("id",s.dataset.id);s.style.outline=error?"2px solid var(--bad)":"2px solid var(--gold)";if(error)alert(error.message)});
 }
 
 async function boot(){
