@@ -2,6 +2,8 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>DLAMS · SACOETEC</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <style>
 :root{--bg:#f4f6fb;--card:#fff;--tx:#1d2a4a;--mu:#6b7794;--navy:#2f4f95;--navy2:#e8eefb;--gold:#e6b93f;--gold2:#fdf3d6;--bad:#c0463d;--bd:#e0e6f2;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -23,7 +25,7 @@ input{width:100%;padding:12px;margin:6px 0;border:1px solid var(--bd);border-rad
 .tile:nth-child(2){border-top-color:var(--gold)}.tile:nth-child(3){border-top-color:#6aa7a0}
 .tile big{display:block;font-size:26px;font-weight:800;color:var(--navy)}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chips span{background:var(--navy2);color:var(--navy);font-size:12px;padding:3px 9px;border-radius:10px}
-select{width:100%;padding:12px;margin:4px 0;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:inherit}.it{padding:9px 0;border-top:1px solid var(--bd)}.badge{display:inline-block;background:var(--gold2);color:#7a5a00;font-size:12px;font-weight:700;padding:2px 10px;border-radius:12px;margin-top:4px}
+select{width:100%;padding:12px;margin:4px 0;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);font:inherit}.it{padding:9px 0;border-top:1px solid var(--bd)}.bar{height:7px;border-radius:4px;background:var(--navy2);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--navy)}.bar i.l{background:var(--gold)}.sw{display:flex;justify-content:flex-end;gap:4px;margin-top:8px}.sw button{font:600 12px system-ui,sans-serif;padding:6px 12px;border-radius:5px;border:1px solid var(--navy);background:var(--navy2);color:var(--navy);cursor:pointer}.sw button.on{background:var(--gold);border-color:var(--gold);color:#3b2d00}.badge{display:inline-block;background:var(--gold2);color:#7a5a00;font-size:12px;font-weight:700;padding:2px 10px;border-radius:12px;margin-top:4px}
 </style></head><body>
 <header><div class="logo">LOGO</div><div><b>SACOETEC Attendance</b><span>DLAMS v3</span></div><button class="btn s" id="out" style="display:none">Sign out</button></header>
 <main id="app"><div class="card mu">Loading…</div></main>
@@ -53,8 +55,9 @@ async function home(user){
  if(error)return app.innerHTML=`<div class="card"><h2>Something went wrong</h2><div class="err">${esc(error.message)}</div></div>`;
  if(!p)return app.innerHTML=`<div class="card"><h2>No profile yet</h2><div class="mu">You are signed in, but no DLAMS profile is attached to this account.</div></div>`;
  const head=`<div class="card"><h2>${esc(p.full_name)}</h2><div class="mu">${esc(user.email)}</div><span class="badge">${esc(ROLE[p.role]||p.role)}</span></div>`;
- if(p.status==="pending"&&p.role!=="admin")return app.innerHTML=head+`<div class="card"><h2>Waiting for approval</h2><div class="mu">Your account was created. The administrator will approve it and set your role.</div></div>`;
+ if(p.status==="pending"&&p.role!=="admin"&&p.role!=="student")return app.innerHTML=head+`<div class="card"><h2>Waiting for approval</h2><div class="mu">Your account was created. The administrator will approve it and set your role.</div></div>`;
  if(p.must_change_password)return chpw();
+ if(p.role==="student"){window._p=p;window._u=user;window._h=head;return student(p,user,head)}
  if(p.role!=="admin")return app.innerHTML=head+`<div class="card"><h2>Your dashboard is coming next</h2><div class="mu">The ${esc(ROLE[p.role])} screen is not built yet.</div></div>`;
  return admin(head);
 }
@@ -94,7 +97,7 @@ async function admin(head){
  <button class="btn" id="cb" style="margin-top:10px">Save course</button><div class="err" id="cm2"></div></div>
  <div class="card"><h2>Courses (${cs?cs.length:0})</h2>${ce?`<div class="err">${esc(ce.message)}</div>`:""}
  ${(cs||[]).map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<br><span class="mu">${esc(c.departments&&c.departments.name)} · ${esc(c.departments&&c.departments.schools&&c.departments.schools.programmes&&c.departments.schools.programmes.name)} · ${esc(c.level)} level · ${esc(c.kind)}</span>${lsel(c)}</div>`).join("")||'<div class="mu">No courses yet.</div>'}</div>`;
- wire("d",false,false);wire("c",true,true);staffUI();
+ wire("d",false,false);wire("c",true,true);classesUI().then(staffUI);
  $("db").onclick=async()=>{const n=$("dn").value.trim(),s=$("ds").value;$("dm").textContent="";
   if(!n||!s)return $("dm").textContent="Pick a school and type a name.";
   $("db").disabled=true;const {error}=await sb.from("departments").insert({school_id:s,name:n});$("db").disabled=false;
@@ -108,17 +111,17 @@ async function admin(head){
 function signup(){
  $("out").style.display="none";
  app.innerHTML=`<div class="card login"><h2>Create account</h2><div class="mu">For students only. Lecturers and staff are added by the administrator.</div>
- <input id="fn" placeholder="Full name"><input id="ph" type="tel" placeholder="Phone number"><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password (6+ characters)">
+ <input id="fn" placeholder="Full name"><input id="mt" placeholder="Matric number"><input id="ph" type="tel" placeholder="Phone number"><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password (6+ characters)">
  <button class="btn" id="go" style="margin-top:8px">Create account</button><div class="err" id="er"></div><div class="mu" id="bk" style="margin-top:12px;cursor:pointer;text-decoration:underline">Back to sign in</div></div>`;
  $("bk").onclick=()=>login();
  $("go").onclick=async()=>{
-  const fn=$("fn").value.trim(),ph=$("ph").value.trim(),em=$("em").value.trim(),pw=$("pw").value;$("er").textContent="";
-  if(!fn||!em||pw.length<6)return $("er").textContent="Enter your name, email and a password of 6 or more characters.";
+  const mt=$("mt").value.trim().toUpperCase(),fn=$("fn").value.trim(),ph=$("ph").value.trim(),em=$("em").value.trim(),pw=$("pw").value;$("er").textContent="";
+  if(!fn||!mt||!em||pw.length<6)return $("er").textContent="Enter your name, email and a password of 6 or more characters.";
   $("go").disabled=true;
   const {data,error}=await sb.auth.signUp({email:em,password:pw});
   if(error){$("go").disabled=false;return $("er").textContent=error.message}
   if(!data.session){$("go").disabled=false;return $("er").textContent="Account created. Check your email to confirm it, then sign in."}
-  const {error:e2}=await sb.from("profiles").insert({id:data.user.id,full_name:fn,phone:ph,role:"student",status:"pending"});
+  const {error:e2}=await sb.from("profiles").insert({id:data.user.id,full_name:fn,matric_no:mt,phone:ph,role:"student",status:"pending"});
   if(e2){$("go").disabled=false;return $("er").textContent=e2.message}
   boot();
  };
@@ -162,6 +165,87 @@ function staffUI(){
   n.innerHTML=`<h2>Created: ${esc(sid)}</h2><div class="mu">${esc(nm)} signs in with ID <b>${esc(sid)}</b> and password <b>12345678</b>, then chooses a new password.</div>`;app.insertBefore(n,app.children[1]);window.scrollTo(0,0);
  };
  app.querySelectorAll(".lc").forEach(s=>s.onchange=async()=>{const {error}=await sb.from("courses").update({lecturer_id:s.value||null}).eq("id",s.dataset.id);s.style.outline=error?"2px solid var(--bad)":"2px solid var(--gold)";if(error)alert(error.message)});
+}
+
+let VIEW="s",TIMER=null;
+const DEV=(()=>{try{let d=localStorage.getItem("dlams_dev");if(!d){d=crypto.randomUUID();localStorage.setItem("dlams_dev",d)}return d}catch(e){return "no-storage"}})();
+const pos=()=>new Promise((res,rej)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(r=>res(r.coords),()=>rej(new Error("Location is off. Allow location access and try again.")),{enableHighAccuracy:true,timeout:15000}):rej(new Error("This phone cannot share its location.")));
+const MSG={ok:"Attendance recorded ✓",closed:"This lecture is closed.",bad_code:"Wrong code, or this lecture is not for your class.",too_far:"You are too far from the classroom.",wrong_phone:"This account is locked to another phone."};
+async function mark(lid,code,token,out){out.textContent="Checking your location…";try{const c=await pos();const {data,error}=await sb.rpc("mark_attendance",{p_lecture:lid,p_code:code||null,p_token:token||null,p_lat:c.latitude,p_lng:c.longitude,p_device:DEV});out.textContent=error?error.message:(MSG[data]||String(data))}catch(e){out.textContent=e.message}}
+function scan(done){
+ if(typeof jsQR==="undefined")return alert("Scanner not loaded. Type the code instead.");
+ const o=document.createElement("div");o.style.cssText="position:fixed;inset:0;background:#000;z-index:9;display:grid;place-items:center";
+ o.innerHTML='<video playsinline muted style="max-width:100%;max-height:80%"></video><button class="btn" style="position:absolute;bottom:24px;width:200px">Cancel</button>';document.body.appendChild(o);
+ const v=o.querySelector("video"),cv=document.createElement("canvas");let st,on=true;
+ const end=()=>{on=false;if(st)st.getTracks().forEach(t=>t.stop());o.remove()};o.querySelector("button").onclick=end;
+ navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}}).then(s=>{st=s;v.srcObject=s;v.play();
+  const lp=()=>{if(!on)return;if(v.videoWidth){cv.width=v.videoWidth;cv.height=v.videoHeight;const x=cv.getContext("2d");x.drawImage(v,0,0);const r=jsQR(x.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height);if(r&&r.data.indexOf("DLAMS:")===0){end();done(r.data.split(":"));return}}requestAnimationFrame(lp)};lp()}).catch(()=>{end();alert("Camera not available. Type the code instead.")});
+}
+const btn2='style="margin-top:6px;background:var(--card);color:var(--navy);border-color:var(--navy)"';
+async function student(p,user,head){
+ clearInterval(TIMER);
+ const {data:ms,error}=await sb.from("class_members").select("class_id,status,classes(id,level,session,semester,hoc_id,department_id,departments(name),programmes(name))").eq("student_id",user.id);
+ if(error)return app.innerHTML=head+`<div class="card err">${esc(error.message)}</div>`;
+ const m=(ms||[]).find(x=>x.status==="approved")||(ms||[])[0];
+ if(!m){
+  const {data:cl}=await sb.from("classes").select("id,level,session,semester,departments(name),programmes(name)").order("session",{ascending:false});
+  app.innerHTML=head+`<div class="card"><h2>Join your class</h2><div class="mu">Pick your class. Your HOC will approve you.</div>${fld("Class",`<select id="jc">${(cl||[]).map(c=>`<option value="${esc(c.id)}">${esc(c.departments.name)} · ${esc(c.programmes.name)} · ${esc(c.level)} level · ${esc(c.session)} ${esc(c.semester)}</option>`).join("")}</select>`)}<button class="btn" id="jb" style="margin-top:10px">Request to join</button><div class="err" id="jm"></div></div>`;
+  $("jb").onclick=async()=>{if(!$("jc").value)return $("jm").textContent="No classes yet. Ask the administrator.";const {error}=await sb.from("class_members").insert({class_id:$("jc").value,student_id:user.id,status:"pending"});error?$("jm").textContent=error.message:student(p,user,head)};
+  return;
+ }
+ const cls=m.classes;
+ if(m.status!=="approved")return app.innerHTML=head+`<div class="card"><h2>${m.status==="denied"?"Request not approved":"Waiting for approval"}</h2><div class="mu">${m.status==="denied"?"Your HOC did not approve this request. Speak to them.":"Your HOC must approve you before you can mark attendance."}</div></div>`;
+ const isH=cls.hoc_id===user.id;if(!isH)VIEW="s";
+ app.innerHTML=head+`<div class="card"><div class="mu">${esc(p.matric_no||"")} · ${esc(cls.departments.name)} · ${esc(cls.programmes.name)} · ${esc(cls.level)} level · ${esc(cls.session)} ${esc(cls.semester)}</div>
+ <div class="sw">${isH?`<button class="${VIEW==="c"?"on":""}" data-v="c">HOC</button><button class="${VIEW==="s"?"on":""}" data-v="s">Student</button>`:""}<button id="rf">Refresh</button></div></div>`;
+ app.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{VIEW=b.dataset.v;student(p,user,head)});$("rf").onclick=()=>student(p,user,head);
+ if(isH&&VIEW==="c")return hview(cls,user);
+ const [{data:lv},{data:st}]=await Promise.all([sb.rpc("live_lectures"),sb.rpc("my_course_stats")]);
+ const d=document.createElement("div");
+ d.innerHTML=`<div class="card"><h2>Live now</h2>${(lv||[]).map(l=>`<div class="it" data-l="${esc(l.lecture_id)}"><b>${esc(l.course_code)}</b> · ${esc(l.title)}<div style="display:flex;gap:6px;margin-top:6px"><input class="cd" maxlength="4" inputmode="numeric" placeholder="4-digit code"><button class="btn mk" style="width:auto;white-space:nowrap">Mark me present</button></div><button class="btn sc" ${btn2}>Scan QR instead</button><div class="mu o" style="margin-top:6px"></div></div>`).join("")||'<div class="mu">No lecture is open right now. Press Refresh when your lecturer starts.</div>'}</div>
+ <div class="card"><h2>My courses</h2>${(st||[]).map(s=>{const h=Number(s.held),a=Number(s.attended),pc=h?Math.round(a/h*100):0;return `<div class="it"><b>${esc(s.course_code)}</b> · ${esc(s.title)}<span class="mu" style="float:right">${a}/${h} · ${pc}%</span><div class="bar"><i class="${h&&pc<70?"l":""}" style="width:${pc}%"></i></div></div>`}).join("")||'<div class="mu">No courses in your class yet.</div>'}<div class="mu" style="margin-top:8px">70% of lectures held is needed. Eligibility is decided when the course closes.</div></div>`;
+ app.appendChild(d);
+ d.querySelectorAll(".it[data-l]").forEach(r=>{const lid=r.dataset.l,o=r.querySelector(".o");r.querySelector(".mk").onclick=()=>mark(lid,r.querySelector(".cd").value.trim(),null,o);r.querySelector(".sc").onclick=()=>scan(t=>mark(t[1],null,t[2],o))});
+}
+async function hview(cls,user){
+ const [{data:pend},{data:cc},{data:all},{data:lv}]=await Promise.all([
+  sb.from("class_members").select("student_id,profiles(full_name,matric_no)").eq("class_id",cls.id).eq("status","pending"),
+  sb.from("class_courses").select("course_id,courses(id,code,title,kind)").eq("class_id",cls.id),
+  sb.from("courses").select("id,code,title").eq("department_id",cls.department_id).eq("level",cls.level).eq("kind","departmental"),
+  sb.from("lectures").select("id,qr_token,ends_at,courses(code,title)").eq("class_id",cls.id).eq("state","live").order("starts_at",{ascending:false}).limit(1)]);
+ const have=new Set((cc||[]).map(x=>x.course_id)),add=(all||[]).filter(c=>!have.has(c.id)),L=(lv||[])[0];let code="";
+ if(L){const {data:k}=await sb.from("lecture_codes").select("code").eq("lecture_id",L.id).eq("class_id",cls.id).maybeSingle();code=k?k.code:""}
+ const d=document.createElement("div"),re=()=>student(window._p,window._u,window._h);
+ d.innerHTML=(L?`<div class="card" style="border:2px solid var(--gold)"><h2>Live: ${esc(L.courses.code)} · ${esc(L.courses.title)}</h2><div style="display:grid;place-items:center;padding:10px"><div id="qr" style="background:#fff;padding:10px;border-radius:12px"></div></div>
+  <div class="mu" style="text-align:center">or announce this code</div><div style="font:800 44px ui-monospace,monospace;letter-spacing:10px;text-align:center;color:var(--navy)">${esc(code)}</div><div class="mu" style="text-align:center">Time left <b id="tm"></b></div><button class="btn" id="stp" style="margin-top:10px">Stop and finalise</button><div class="err" id="hm"></div></div>`:"")
+ +`<div class="card"><h2>Students waiting (${(pend||[]).length})</h2>${(pend||[]).map(x=>`<div class="it" data-s="${esc(x.student_id)}"><b>${esc(x.profiles&&x.profiles.full_name)}</b> <span class="mu">${esc(x.profiles&&x.profiles.matric_no)}</span><div style="display:flex;gap:6px;margin-top:6px"><button class="btn ap" style="width:auto">Approve</button><button class="btn dn" ${btn2.replace('margin-top:6px;','width:auto;margin-top:0;')}>Deny</button></div></div>`).join("")||'<div class="mu">No one is waiting.</div>'}</div>
+ <div class="card"><h2>Our courses</h2>${(cc||[]).map(x=>`<div class="it"><b>${esc(x.courses.code)}</b> · ${esc(x.courses.title)} <span class="mu">${esc(x.courses.kind)}</span>${x.courses.kind==="departmental"&&!L?`<button class="btn st" data-c="${esc(x.courses.id)}" style="margin-top:6px">Start lecture</button>`:""}</div>`).join("")||'<div class="mu">No courses yet. Add some below.</div>'}<div class="err" id="sm2"></div></div>
+ <div class="card"><h2>Courses you can add</h2>${add.map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<button class="btn ad" data-c="${esc(c.id)}" ${btn2}>Add to class</button></div>`).join("")||'<div class="mu">Nothing to add. The administrator or HOD adds departmental courses at your level.</div>'}</div>`;
+ app.appendChild(d);
+ if(L){try{new QRCode($("qr"),{text:`DLAMS:${L.id}:${L.qr_token}`,width:170,height:170})}catch(e){}
+  const tick=()=>{const s=Math.max(0,Math.ceil((new Date(L.ends_at)-Date.now())/1000));if($("tm"))$("tm").textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")};tick();TIMER=setInterval(tick,1000);
+  $("stp").onclick=async()=>{$("stp").disabled=true;const {error}=await sb.rpc("finalise_lecture",{p_lecture:L.id});error?$("hm").textContent=error.message:re()}}
+ d.querySelectorAll(".it[data-s]").forEach(r=>{const set=async v=>{const {error}=await sb.from("class_members").update({status:v}).eq("class_id",cls.id).eq("student_id",r.dataset.s);error?alert(error.message):re()};r.querySelector(".ap").onclick=()=>set("approved");r.querySelector(".dn").onclick=()=>set("denied")});
+ d.querySelectorAll(".ad").forEach(b=>b.onclick=async()=>{const {error}=await sb.from("class_courses").insert({class_id:cls.id,course_id:b.dataset.c});error?alert(error.message):re()});
+ d.querySelectorAll(".st").forEach(b=>b.onclick=async()=>{b.disabled=true;$("sm2").textContent="Getting your location…";try{const c=await pos();const {error}=await sb.rpc("start_lecture",{p_course:b.dataset.c,p_class:cls.id,p_lat:c.latitude,p_lng:c.longitude,p_minutes:null});if(error)throw error;re()}catch(e){b.disabled=false;$("sm2").textContent=e.message}});
+}
+async function classesUI(){
+ const c=document.createElement("div");c.className="card";
+ const {data:cl,error}=await sb.from("classes").select("id,level,session,semester,hoc_id,departments(name),programmes(name),class_members(student_id,status,profiles(full_name,matric_no))").order("session",{ascending:false});
+ c.innerHTML=`<h2>Create a class</h2><div class="mu">One class = department, programme, level, session and semester.</div>
+ ${fld("Programme",`<select id="kp">${opts(DATA,"id","name")}</select>`)}${fld("School",'<select id="ks"></select>')}${fld("Department",'<select id="kd"></select>')}${fld("Level",'<select id="kl"></select>')}
+ ${fld("Session",'<input id="kn" placeholder="2026/2027">')}${fld("Semester",'<select id="kx"><option>Harmattan</option><option>Rain</option></select>')}
+ <button class="btn" id="kb" style="margin-top:10px">Create class</button><div class="err" id="km"></div>
+ <h3 style="margin:16px 0 0">Classes (${cl?cl.length:0})</h3>${error?`<div class="err">${esc(error.message)}</div>`:""}${(cl||[]).map(k=>`<div class="it" data-k="${esc(k.id)}"><b>${esc(k.departments.name)}</b> · ${esc(k.programmes.name)} · ${esc(k.level)} level<br><span class="mu">${esc(k.session)} ${esc(k.semester)} · ${k.class_members.length} students</span>
+ <select class="hc" style="margin-top:6px"><option value="">(no HOC yet)</option>${k.class_members.map(m=>`<option value="${esc(m.student_id)}"${m.student_id===k.hoc_id?" selected":""}>${esc(m.profiles&&m.profiles.full_name)} (${esc(m.profiles&&m.profiles.matric_no)}) · ${esc(m.status)}</option>`).join("")}</select></div>`).join("")}`;
+ app.appendChild(c);wire("k",true,true);
+ $("kb").onclick=async()=>{const r={programme_id:$("kp").value,department_id:$("kd").value,level:$("kl").value,session:$("kn").value.trim(),semester:$("kx").value};$("km").textContent="";
+  if(!r.department_id||!r.session)return $("km").textContent="Pick a department and type the session.";
+  const {error}=await sb.from("classes").insert(r);error?$("km").textContent=error.message:admin(HEAD)};
+ c.querySelectorAll(".hc").forEach(s=>s.onchange=async()=>{const k=s.closest(".it").dataset.k,v=s.value||null;
+  let e1=(await sb.from("classes").update({hoc_id:v}).eq("id",k)).error;
+  if(!e1&&v)e1=(await sb.from("class_members").update({status:"approved"}).eq("class_id",k).eq("student_id",v)).error;
+  s.style.outline=e1?"2px solid var(--bad)":"2px solid var(--gold)";if(e1)alert(e1.message)});
 }
 
 async function boot(){
