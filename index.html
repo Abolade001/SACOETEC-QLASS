@@ -43,7 +43,9 @@ function login(msg){
  $("su").onclick=()=>signup();
  $("go").onclick=async()=>{
   $("er").textContent="";$("go").disabled=true;
-  const {error}=await sb.auth.signInWithPassword({email:(v=>v.includes("@")?v:v.toLowerCase()+"@staff.dlams.app")($("em").value.trim()),password:$("pw").value});
+  let em=$("em").value.trim();
+  if(!em.includes("@")){const {data:r}=await sb.rpc("resolve_login",{p_identifier:em});if(!r){$("go").disabled=false;return $("er").textContent="ID not recognised, or this account is inactive."}em=r}
+  const {error}=await sb.auth.signInWithPassword({email:em,password:$("pw").value});
   $("go").disabled=false;
   if(error)$("er").textContent=error.message;else boot();
  };
@@ -56,7 +58,7 @@ async function home(user){
  if(!p)return app.innerHTML=`<div class="card"><h2>No profile yet</h2><div class="mu">You are signed in, but no DLAMS profile is attached to this account.</div></div>`;
  const head=`<div class="card"><h2>${esc(p.full_name)}</h2><div class="mu">${esc(user.email)}</div><span class="badge">${esc(ROLE[p.role]||p.role)}</span></div>`;
  if(p.status==="pending"&&p.role!=="admin"&&p.role!=="student")return app.innerHTML=head+`<div class="card"><h2>Waiting for approval</h2><div class="mu">Your account was created. The administrator will approve it and set your role.</div></div>`;
- if(p.must_change_password)return chpw();
+ if(p.must_change_password){if(p.temp_password_expires_at&&new Date(p.temp_password_expires_at)<new Date()){await sb.auth.signOut();return login("Your temporary password has expired. Ask the administrator to reset it.")}return chpw()}
  if(p.role==="student"){window._p=p;window._u=user;window._h=head;return student(p,user,head)}
  if(p.role!=="admin")return app.innerHTML=head+`<div class="card"><h2>Your dashboard is coming next</h2><div class="mu">The ${esc(ROLE[p.role])} screen is not built yet.</div></div>`;
  return admin(head);
@@ -76,17 +78,18 @@ function wire(p,hasD,lvl){
 }
 async function admin(head){
  HEAD=head;
- const {data,error}=await sb.from("programmes").select("id,code,name,levels(label),schools(id,name,departments(id,name))").order("name");
+ const {data,error}=await sb.from("programmes").select("id,code,name,levels(label),schools(id,name,code,departments(id,name,code))").order("name");
  if(error)return app.innerHTML=head+`<div class="card err">${esc(error.message)}</div>`;
  DATA=data;
  const {data:st}=await sb.from("profiles").select("id,full_name,staff_id,role,department_id,also_lecturer").not("staff_id","is",null).order("staff_id");STAFF=st||[];
+ if(AT==="l")return lecturersUI(head);
  const {data:cs,error:ce}=await sb.from("courses").select("id,kind,level,study_mode,code,title,department_id,lecturer_id,departments(name,schools(name,programmes(name)))").order("code").limit(200);
  const P=`<select id="@p">${opts(DATA,"id","name")}</select>`,S='<select id="@s"></select>',D='<select id="@d"></select>';
  const nd=x=>x.schools.reduce((a,s)=>a+s.departments.length,0);
- app.innerHTML=head+`<div class="tiles">${DATA.map(x=>`<div class="tile"><h2>${esc(x.name)}</h2><big>${nd(x)}</big><span class="mu">departments in ${x.schools.length} schools</span>
+ app.innerHTML=head+tabs()+`<div class="tiles">${DATA.map(x=>`<div class="tile"><h2>${esc(x.name)}</h2><big>${nd(x)}</big><span class="mu">departments in ${x.schools.length} schools</span>
  <div class="chips">${[...x.levels].sort((a,b)=>a.label-b.label).map(l=>`<span>${esc(l.label)} level</span>`).join("")}</div></div>`).join("")}</div>
  <div class="card" style="margin-top:12px"><h2>Add a department</h2>${fld("Programme",P.replace("@","d"))}${fld("School",S.replace("@","d"))}
- ${fld("Department name",'<input id="dn" placeholder="e.g. English Language">')}
+ ${fld("Department name",'<input id="dn" placeholder="e.g. English Language">')}${fld("Short code (used in staff IDs)",'<input id="dc" placeholder="e.g. ENG" maxlength="8">')}
  <button class="btn" id="db" style="margin-top:10px">Save department</button><div class="err" id="dm"></div></div>
  <div class="card"><h2>Add a course</h2>
  ${fld("Type",'<select id="ck"><option value="departmental">Departmental</option><option value="general">General (School of Education only)</option></select>')}
@@ -97,10 +100,10 @@ async function admin(head){
  <button class="btn" id="cb" style="margin-top:10px">Save course</button><div class="err" id="cm2"></div></div>
  <div class="card"><h2>Courses (${cs?cs.length:0})</h2>${ce?`<div class="err">${esc(ce.message)}</div>`:""}
  ${(cs||[]).map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<br><span class="mu">${esc(c.departments&&c.departments.name)} · ${esc(c.departments&&c.departments.schools&&c.departments.schools.programmes&&c.departments.schools.programmes.name)} · ${esc(c.level)} level · ${esc(c.kind)}</span>${lsel(c)}</div>`).join("")||'<div class="mu">No courses yet.</div>'}</div>`;
- wire("d",false,false);wire("c",true,true);classesUI().then(staffUI);
+ wire("d",false,false);wire("c",true,true);wireTabs();wireLc();classesUI();
  $("db").onclick=async()=>{const n=$("dn").value.trim(),s=$("ds").value;$("dm").textContent="";
   if(!n||!s)return $("dm").textContent="Pick a school and type a name.";
-  $("db").disabled=true;const {error}=await sb.from("departments").insert({school_id:s,name:n});$("db").disabled=false;
+  $("db").disabled=true;const {error}=await sb.from("departments").insert({school_id:s,name:n,code:$("dc").value.trim().toUpperCase()||null});$("db").disabled=false;
   error?$("dm").textContent=error.message:admin(HEAD)};
  $("cb").onclick=async()=>{const r={kind:$("ck").value,department_id:$("cd").value,level:$("cl").value,study_mode:$("cm").value,code:$("cc").value.trim().toUpperCase(),title:$("ct").value.trim()};$("cm2").textContent="";
   if(!r.department_id||!r.code||!r.title)return $("cm2").textContent="Pick a department and fill in the code and title.";
@@ -138,33 +141,49 @@ function chpw(){
   if(error){$("go").disabled=false;return $("er").textContent=error.message}
   await sb.rpc("password_changed");boot()};
 }
-function staffUI(){
- const dn=id=>{let n="";DATA.forEach(p=>p.schools.forEach(s=>s.departments.forEach(d=>{if(d.id===id)n=d.name+" · "+s.name})));return n};
- const c=document.createElement("div");c.className="card";
- c.innerHTML=`<h2>Add a lecturer or staff member</h2><div class="mu">DLAMS creates their ID. Temporary password: 12345678 (they must change it at first sign-in).</div>
- ${fld("Full name",'<input id="sn" placeholder="e.g. Dr. A. Salami">')}${fld("Phone",'<input id="sh" type="tel">')}
- ${fld("Role",'<select id="sr"><option value="lecturer">Lecturer</option><option value="hod">Head of Department</option><option value="dean">Dean</option><option value="sub_dean">Sub-Dean</option></select>')}
- ${fld("Programme",`<select id="sp">${opts(DATA,"id","name")}</select>`)}${fld("School",'<select id="ss"></select>')}${fld("Department",'<select id="sd"></select>')}
- <button class="btn" id="sb2" style="margin-top:10px">Create staff account</button><div class="err" id="sm"></div>
- <h3 style="margin:16px 0 0">Staff (${STAFF.length})</h3>${STAFF.map(s=>`<div class="it"><b>${esc(s.staff_id)}</b> · ${esc(s.full_name)}<br><span class="mu">${esc(ROLE[s.role])} · ${esc(dn(s.department_id))}</span></div>`).join("")||'<div class="mu">No staff yet.</div>'}`;
- app.appendChild(c);wire("s",true,false);
- c.querySelector("#sb2").onclick=async()=>{
-  const nm=$("sn").value.trim(),dep=$("sd").value,role=$("sr").value,m=$("sm");m.style.color="";m.textContent="";
-  if(!nm||!dep)return m.textContent="Enter the name and pick a department.";
-  let sch=null,prg=null;DATA.forEach(p=>p.schools.forEach(s=>{if(s.departments.some(d=>d.id===dep)){sch=s.id;prg=p.id}}));
-  $("sb2").disabled=true;
-  const {data:sid,error:e0}=await sb.rpc("next_staff_id");
-  const fail=t=>{$("sb2").disabled=false;m.textContent=t};
-  if(e0||!sid)return fail(e0?e0.message:"Could not make an ID. Did you run dlams_patch1.sql?");
-  const sb2=supabase.createClient(sb.supabaseUrl,sb.supabaseKey,{auth:{persistSession:false,autoRefreshToken:false,storageKey:"dlams-tmp"}});
-  const {data:u,error:e1}=await sb2.auth.signUp({email:sid.toLowerCase()+"@staff.dlams.app",password:"12345678"});
-  if(e1||!u.user)return fail(e1?e1.message:"Sign-up failed.");
-  const {error:e2}=await sb.from("profiles").insert({id:u.user.id,role,full_name:nm,phone:$("sh").value.trim(),staff_id:sid,department_id:dep,school_id:sch,programme_id:prg,also_lecturer:true,status:"approved",must_change_password:true});
-  if(e2)return fail(e2.message);
-  await admin(HEAD);const n=document.createElement("div");n.className="card";n.style.border="2px solid var(--gold)";
-  n.innerHTML=`<h2>Created: ${esc(sid)}</h2><div class="mu">${esc(nm)} signs in with ID <b>${esc(sid)}</b> and password <b>12345678</b>, then chooses a new password.</div>`;app.insertBefore(n,app.children[1]);window.scrollTo(0,0);
- };
- app.querySelectorAll(".lc").forEach(s=>s.onchange=async()=>{const {error}=await sb.from("courses").update({lecturer_id:s.value||null}).eq("id",s.dataset.id);s.style.outline=error?"2px solid var(--bad)":"2px solid var(--gold)";if(error)alert(error.message)});
+let AT="p";
+const tabs=()=>`<div class="sw" style="justify-content:flex-start;margin:0 0 12px"><button data-t="p" class="${AT==="p"?"on":""}">Programmes and classes</button><button data-t="l" class="${AT==="l"?"on":""}">Lecturers</button></div>`;
+const wireTabs=()=>app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{AT=b.dataset.t;admin(HEAD)});
+const wireLc=()=>app.querySelectorAll(".lc").forEach(s=>s.onchange=async()=>{const {error}=await sb.from("courses").update({lecturer_id:s.value||null}).eq("id",s.dataset.id);s.style.outline=error?"2px solid var(--bad)":"2px solid var(--gold)";if(error)alert(error.message)});
+const R4=["lecturer","hod","dean","sub_dean"];
+const deptList=()=>{const L=[];DATA.forEach(p=>p.schools.forEach(s=>s.departments.forEach(d=>L.push({id:d.id,name:`${d.name} · ${s.name} · ${p.name}`,code:d.code}))));return L};
+async function call(body){const {data,error}=await sb.functions.invoke("lecturer-admin",{body});if(error){let t=error.message;try{const j=await error.context.json();if(j&&j.error)t=j.error}catch(x){}throw new Error(t)}return data}
+async function lecturersUI(head){
+ const [{data:lc,error},{data:fm}]=await Promise.all([
+  sb.from("lecturers").select("id,lecturer_no,status,profile_id,profiles(full_name,phone,role),lecturer_ids(value,format_name,is_primary),lecturer_affiliations(id,department_id,is_home,valid_to)").order("lecturer_no"),
+  sb.from("id_formats").select("name,template,active").order("name")]);
+ const DL=deptList(),dm=Object.fromEntries(DL.map(d=>[d.id,d.name])),nc=DL.filter(d=>!d.code),dopt=DL.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("");
+ const row=l=>{const ids=[...l.lecturer_ids].sort((a,b)=>b.is_primary-a.is_primary),aff=l.lecturer_affiliations.filter(a=>!a.valid_to),pr=l.profiles||{};
+  return `<details class="it" data-id="${esc(l.id)}" data-p="${esc(l.profile_id)}" data-s="${esc(((pr.full_name||"")+" "+ids.map(i=>i.value).join(" ")).toLowerCase())}"><summary><b>${esc(ids[0]?ids[0].value:"(no ID)")}</b> · ${esc(pr.full_name)} <span class="badge">${esc(ROLE[pr.role])}</span> ${l.status==="inactive"?'<span class="err">inactive</span>':""}</summary>
+ <div class="mu" style="margin-top:6px">Other IDs: ${ids.slice(1).map(i=>esc(i.value)).join(", ")||"none"}</div>
+ ${fld("Name",`<input class="en" value="${esc(pr.full_name)}">`)}${fld("Phone",`<input class="ep" value="${esc(pr.phone||"")}">`)}${fld("Role",`<select class="er">${R4.map(r=>`<option value="${r}"${r===pr.role?" selected":""}>${esc(ROLE[r])}</option>`).join("")}</select>`)}
+ <button class="btn sv" style="margin-top:8px">Save changes</button>
+ <h3 style="margin:12px 0 4px">Current affiliations</h3>${aff.map(a=>`<div class="mu" data-a="${esc(a.id)}">${esc(dm[a.department_id]||"?")}${a.is_home?" · home":""} <u class="ea" style="cursor:pointer">end</u></div>`).join("")||'<div class="mu">None</div>'}
+ <div style="display:flex;gap:6px;margin-top:6px"><select class="ad">${dopt}</select><button class="btn aa" style="width:auto">Add</button></div>
+ <h3 style="margin:12px 0 4px">Teaching history</h3><div class="mu">Appears here once courses are allocated.</div>
+ <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px"><button class="btn rp" ${btn2}>Reset password</button><button class="btn ni" ${btn2}>Issue ID in current format</button><button class="btn tg" ${btn2}>${l.status==="active"?"Deactivate":"Activate"}</button></div><div class="err em"></div></details>`};
+ app.innerHTML=head+tabs()+`<div class="card"><h2>Lecturers Management</h2><div class="mu">One permanent account per lecturer for every programme. Lecturers cannot sign up themselves.</div></div>
+ <div class="card"><h3>ID format</h3><select id="idf">${(fm||[]).map(f=>`<option value="${esc(f.name)}"${f.active?" selected":""}>${esc(f.template)}</option>`).join("")}</select>
+ <button class="btn" id="idb" style="margin-top:8px">Use this format for new IDs</button><div class="mu" style="margin-top:6px">Existing IDs keep working when the format changes. Nobody gets a new account.</div><div class="err" id="im"></div>
+ ${nc.length?`<h3 style="margin:14px 0 4px">Departments without a code (${nc.length})</h3><div class="mu">Only needed for the departmental ID format.</div>${nc.map(d=>`<div class="it" data-d="${esc(d.id)}">${esc(d.name)}<div style="display:flex;gap:6px;margin-top:6px"><input class="dcode" placeholder="e.g. ENG" maxlength="8"><button class="btn dsv" style="width:auto">Save</button></div></div>`).join("")}`:""}</div>
+ <div class="card"><h2>Add a lecturer</h2><div class="mu">DLAMS creates the ID and a temporary password. They must change it at first sign-in.</div>
+ ${fld("Full name",'<input id="ln">')}${fld("Phone",'<input id="lp" type="tel">')}${fld("Role",'<select id="lr"><option value="lecturer">Lecturer</option><option value="hod">Head of Department</option><option value="dean">Dean</option><option value="sub_dean">Sub-Dean</option></select>')}${fld("Home department",`<select id="ld">${dopt}</select>`)}
+ <button class="btn" id="lb" style="margin-top:10px">Create lecturer account</button><div class="err" id="lm"></div></div>
+ <div class="card"><h2>All lecturers (${lc?lc.length:0})</h2>${error?`<div class="err">${esc(error.message)}</div>`:""}<input id="q" placeholder="Search by name or ID">${(lc||[]).map(row).join("")||'<div class="mu">No lecturers yet.</div>'}</div>`;
+ wireTabs();
+ $("q").oninput=()=>{const v=$("q").value.toLowerCase();app.querySelectorAll("details.it").forEach(d=>d.style.display=d.dataset.s.includes(v)?"":"none")};
+ $("idb").onclick=async()=>{const {error}=await sb.rpc("set_active_id_format",{p_name:$("idf").value});error?$("im").textContent=error.message:($("im").style.color="var(--navy)",$("im").textContent="Saved. New IDs will use this format.")};
+ app.querySelectorAll(".dsv").forEach(b=>b.onclick=async()=>{const r=b.closest(".it"),v=r.querySelector(".dcode").value.trim().toUpperCase();if(!v)return;const {error}=await sb.from("departments").update({code:v}).eq("id",r.dataset.d);error?alert(error.message):admin(HEAD)});
+ $("lb").onclick=async()=>{const nm=$("ln").value.trim(),dep=$("ld").value,m=$("lm");m.textContent="";if(!nm||!dep)return m.textContent="Enter the name and pick a home department.";$("lb").disabled=true;
+  try{const r=await call({action:"create",full_name:nm,phone:$("lp").value.trim(),role:$("lr").value,department_id:dep});await admin(HEAD);const n=document.createElement("div");n.className="card";n.style.border="2px solid var(--gold)";n.innerHTML=`<h2>Created: ${esc(r.lecturer_id)}</h2><div class="mu">${esc(nm)} signs in with ID <b>${esc(r.lecturer_id)}</b> and temporary password <b>${esc(r.temp_password)}</b>, then must choose a new password. Give these to them privately.</div>`;app.insertBefore(n,app.children[2]);window.scrollTo(0,0)}catch(e){$("lb").disabled=false;m.textContent=e.message}};
+ app.querySelectorAll("details.it").forEach(d=>{const em=d.querySelector(".em"),id=d.dataset.id,run=async f=>{em.textContent="";try{await f();admin(HEAD)}catch(e){em.textContent=e.message}};
+  d.querySelector(".sv").onclick=()=>run(async()=>{const {error}=await sb.from("profiles").update({full_name:d.querySelector(".en").value.trim(),phone:d.querySelector(".ep").value.trim(),role:d.querySelector(".er").value}).eq("id",d.dataset.p);if(error)throw error});
+  d.querySelectorAll(".ea").forEach(u=>u.onclick=()=>run(async()=>{const {error}=await sb.from("lecturer_affiliations").update({valid_to:new Date().toISOString().slice(0,10)}).eq("id",u.parentElement.dataset.a);if(error)throw error}));
+  d.querySelector(".aa").onclick=()=>run(async()=>{const {error}=await sb.from("lecturer_affiliations").insert({lecturer_id:id,department_id:d.querySelector(".ad").value});if(error)throw error});
+  d.querySelector(".rp").onclick=()=>{if(confirm("Reset this lecturer's password to the temporary password?"))run(async()=>{const r=await call({action:"reset_password",lecturer_id:id});alert("Password reset. Temporary password: "+r.temp_password)})};
+  d.querySelector(".ni").onclick=()=>run(async()=>{const r=await call({action:"issue_id",lecturer_id:id});alert("New ID issued: "+r.lecturer_id+". The old ID still works.")});
+  d.querySelector(".tg").onclick=()=>run(async()=>{await call({action:"set_active",lecturer_id:id,active:d.querySelector(".tg").textContent.trim()==="Activate"})});
+ });
 }
 
 let VIEW="s",TIMER=null;
