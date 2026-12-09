@@ -150,7 +150,7 @@ const deptList=()=>{const L=[];DATA.forEach(p=>p.schools.forEach(s=>s.department
 async function call(body){const {data,error}=await sb.functions.invoke("lecturer-admin",{body});if(error){let t=error.message;try{const j=await error.context.json();if(j&&j.error)t=j.error}catch(x){}throw new Error(t)}return data}
 async function lecturersUI(head){
  const [{data:lc,error},{data:fm}]=await Promise.all([
-  sb.from("lecturers").select("id,lecturer_no,status,profile_id,profiles(full_name,phone,role),lecturer_ids(value,format_name,is_primary),lecturer_affiliations(id,department_id,is_home,valid_to)").order("lecturer_no"),
+  sb.from("lecturers").select("id,lecturer_no,status,profile_id,profiles!lecturers_profile_id_fkey(full_name,phone,role),lecturer_ids(value,format_name,is_primary),lecturer_affiliations(id,department_id,is_home,valid_to)").order("lecturer_no"),
   sb.from("id_formats").select("name,template,active").order("name")]);
  const DL=deptList(),dm=Object.fromEntries(DL.map(d=>[d.id,d.name])),nc=DL.filter(d=>!d.code),dopt=DL.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join("");
  const row=l=>{const ids=[...l.lecturer_ids].sort((a,b)=>b.is_primary-a.is_primary),aff=l.lecturer_affiliations.filter(a=>!a.valid_to),pr=l.profiles||{};
