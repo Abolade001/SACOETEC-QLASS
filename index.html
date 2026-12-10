@@ -76,35 +76,45 @@ function wire(p,hasD,lvl){
  const fp=()=>{const pr=DATA.find(x=>x.id===P.value);let sc=pr?pr.schools:[];if(gen())sc=sc.filter(s=>s.name==="School of Education");S.innerHTML=opts(sc,"id","name");fs()};
  P.onchange=fp;S.onchange=fs;if(p==="c")$("ck").onchange=fp;fp();
 }
+let OPEN=null,WS="s",ALL=[];
 async function admin(head){
  HEAD=head;
- const {data,error}=await sb.from("programmes").select("id,code,name,signup_questions,levels(label),schools(id,name,code,departments(id,name,code))").order("name");
+ const {data,error}=await sb.from("programmes").select("id,code,name,is_open,signup_questions,levels(id,label),schools(id,name,code,departments(id,name,code))").order("name");
  if(error)return app.innerHTML=head+`<div class="card err">${esc(error.message)}</div>`;
- DATA=data;
+ ALL=data;DATA=data;
  const {data:st}=await sb.from("profiles").select("id,full_name,staff_id,role,department_id,also_lecturer").not("staff_id","is",null).order("staff_id");STAFF=st||[];
  if(AT==="l")return lecturersUI(head);
- const {data:cs,error:ce}=await sb.from("courses").select("id,kind,level,study_mode,code,title,department_id,lecturer_id,departments(name,schools(name,programmes(name)))").order("code").limit(200);
- const P=`<select id="@p">${opts(DATA,"id","name")}</select>`,S='<select id="@s"></select>',D='<select id="@d"></select>';
- const nd=x=>x.schools.reduce((a,s)=>a+s.departments.length,0);
- app.innerHTML=head+tabs()+`<div class="tiles">${DATA.map(x=>`<div class="tile"><h2>${esc(x.name)}</h2><big>${nd(x)}</big><span class="mu">departments in ${x.schools.length} schools</span>
- <div class="chips">${[...x.levels].sort((a,b)=>a.label-b.label).map(l=>`<span>${esc(l.label)} level</span>`).join("")}</div></div>`).join("")}</div>
- <div class="card" style="margin-top:12px"><h2>Add a department</h2>${fld("Programme",P.replace("@","d"))}${fld("School",S.replace("@","d"))}
- ${fld("Department name",'<input id="dn" placeholder="e.g. English Language">')}${fld("Short code (used in staff IDs)",'<input id="dc" placeholder="e.g. ENG" maxlength="8">')}
- <button class="btn" id="db" style="margin-top:10px">Save department</button><div class="err" id="dm"></div></div>
- <div class="card"><h2>Add a course</h2>
+ const nd=x=>x.schools.reduce((a,s)=>a+s.departments.length,0),P=OPEN&&ALL.find(x=>x.id===OPEN);
+ if(!P){OPEN=null;
+  app.innerHTML=head+tabs()+`<div class="card"><h2>Programme blocks</h2><div class="mu">Each block holds its own schools, departments, levels, courses, classes and sign-up questions. A block stays closed to students until you open it.</div></div>
+  <div class="tiles">${ALL.map(x=>`<div class="tile" data-o="${esc(x.id)}" style="cursor:pointer"><h2>${esc(x.name)}</h2><span class="badge">${x.is_open?"Open for registration":"Closed"}</span><div class="mu" style="margin-top:6px">${nd(x)} departments · ${x.levels.length} levels</div><div class="mu">Tap to open this block</div></div>`).join("")}</div>`;
+  wireTabs();app.querySelectorAll("[data-o]").forEach(t=>t.onclick=()=>{OPEN=t.dataset.o;WS="s";admin(HEAD)});return}
+ DATA=[P];
+ const SEC={s:"Schools, departments, levels",c:"Courses",k:"Classes",h:"Heads of Department",q:"Sign-up questions"};
+ app.innerHTML=head+tabs()+`<div class="card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn" id="bk0" style="width:auto;background:var(--card);color:var(--navy);border-color:var(--navy)">← All programmes</button><h2 style="margin:0">${esc(P.name)}</h2><span class="badge">${P.is_open?"Open for registration":"Closed"}</span></div>
+  <button class="btn" id="opn" style="margin-top:10px">${P.is_open?"Close registration":"Open registration for students"}</button><div class="err" id="ope"></div></div>
+  <div class="sw" style="justify-content:flex-start;flex-wrap:wrap;margin:0 0 12px">${Object.entries(SEC).map(([k,v])=>`<button data-w="${k}" class="${WS===k?"on":""}">${esc(v)}</button>`).join("")}</div>`;
+ wireTabs();$("bk0").onclick=()=>{OPEN=null;admin(HEAD)};
+ app.querySelectorAll("[data-w]").forEach(b=>b.onclick=()=>{WS=b.dataset.w;admin(HEAD)});
+ $("opn").onclick=async()=>{const e=$("ope");e.textContent="";
+  if(!P.is_open){const q=Array.isArray(P.signup_questions)&&P.signup_questions.some(z=>z&&typeof z==="object");
+   if(!nd(P)||!P.levels.length||!q)return e.textContent="Before opening: add at least one department, one level and the sign-up questions."}
+  const {error}=await sb.from("programmes").update({is_open:!P.is_open}).eq("id",P.id);error?e.textContent=error.message:admin(HEAD)};
+ if(WS==="s")return schoolsUI();if(WS==="k")return classesUI();if(WS==="h")return hodUI();if(WS==="q")return questionsUI();return coursesUI();
+}
+async function coursesUI(){
+ const {data:cs,error:ce}=await sb.from("courses").select("id,kind,level,study_mode,code,title,department_id,lecturer_id,departments(name,schools(name,programmes(id,name)))").order("code").limit(500);
+ const mine=(cs||[]).filter(c=>c.departments&&c.departments.schools&&c.departments.schools.programmes&&c.departments.schools.programmes.id===DATA[0].id);
+ const c=document.createElement("div");
+ c.innerHTML=`<div class="card"><h2>Add a course</h2>
  ${fld("Type",'<select id="ck"><option value="departmental">Departmental</option><option value="general">General (School of Education only)</option></select>')}
- ${fld("Programme",P.replace("@","c"))}${fld("School",S.replace("@","c"))}${fld("Department",D.replace("@","c"))}
- ${fld("Level",'<select id="cl"></select>')}
+ ${fld("Programme",`<select id="cp">${opts(DATA,"id","name")}</select>`)}${fld("School",'<select id="cs"></select>')}${fld("Department",'<select id="cd"></select>')}${fld("Level",'<select id="cl"></select>')}
  ${fld("Study mode",'<select id="cm"><option>Full-time</option><option>Part-time</option><option>Sandwich</option></select>')}
  ${fld("Course code",'<input id="cc" placeholder="e.g. ENG 301">')}${fld("Course title",'<input id="ct" placeholder="e.g. Syntax">')}
  <button class="btn" id="cb" style="margin-top:10px">Save course</button><div class="err" id="cm2"></div></div>
- <div class="card"><h2>Courses (${cs?cs.length:0})</h2>${ce?`<div class="err">${esc(ce.message)}</div>`:""}
- ${(cs||[]).map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<br><span class="mu">${esc(c.departments&&c.departments.name)} · ${esc(c.departments&&c.departments.schools&&c.departments.schools.programmes&&c.departments.schools.programmes.name)} · ${esc(c.level)} level · ${esc(c.kind)}</span>${lsel(c)}</div>`).join("")||'<div class="mu">No courses yet.</div>'}</div>`;
- wire("d",false,false);wire("c",true,true);wireTabs();wireLc();classesUI().then(hodUI).then(questionsUI);
- $("db").onclick=async()=>{const n=$("dn").value.trim(),s=$("ds").value;$("dm").textContent="";
-  if(!n||!s)return $("dm").textContent="Pick a school and type a name.";
-  $("db").disabled=true;const {error}=await sb.from("departments").insert({school_id:s,name:n,code:$("dc").value.trim().toUpperCase()||null});$("db").disabled=false;
-  error?$("dm").textContent=error.message:admin(HEAD)};
+ <div class="card"><h2>Courses (${mine.length})</h2>${ce?`<div class="err">${esc(ce.message)}</div>`:""}
+ ${mine.map(x=>`<div class="it"><b>${esc(x.code)}</b> · ${esc(x.title)}<br><span class="mu">${esc(x.departments.name)} · ${esc(x.level)} level · ${esc(x.kind)}</span>${lsel(x)}</div>`).join("")||'<div class="mu">No courses yet.</div>'}</div>`;
+ app.appendChild(c);wire("c",true,true);wireLc();
  $("cb").onclick=async()=>{const r={kind:$("ck").value,department_id:$("cd").value,level:$("cl").value,study_mode:$("cm").value,code:$("cc").value.trim().toUpperCase(),title:$("ct").value.trim()};$("cm2").textContent="";
   if(!r.department_id||!r.code||!r.title)return $("cm2").textContent="Pick a department and fill in the code and title.";
   $("cb").disabled=true;const {error}=await sb.from("courses").insert(r);$("cb").disabled=false;
@@ -121,6 +131,7 @@ async function signup(){
  app.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>regForm(P.find(x=>x.id===b.dataset.p)));
 }
 function regForm(pr){
+ if(!pr.is_open){app.innerHTML=`<div class="card login"><h2>${esc(pr.name)} is not open yet</h2><div class="mu">The administrator has not set up or opened ${esc(pr.name)} for registration. Please check back later or contact your school office.</div><button class="btn" id="bk" style="margin-top:12px">Choose a different programme</button></div>`;$("bk").onclick=()=>signup();return}
  const qs=pr.questions&&pr.questions.length&&typeof pr.questions[0]==="object"?pr.questions:[];
  const dOpt=q=>{const sid=q.of?($("q_"+q.of)||{}).value:"";
   if(q.of){const s=pr.schools.find(x=>x.id===sid);return s?'<option value="">Choose…</option>'+opts(s.departments,"id","name"):'<option value="">Choose the school first</option>'}
@@ -170,7 +181,7 @@ function chpw(p){
   boot()};
 }
 let AT="p";
-const tabs=()=>`<div class="sw" style="justify-content:flex-start;margin:0 0 12px"><button data-t="p" class="${AT==="p"?"on":""}">Programmes and classes</button><button data-t="l" class="${AT==="l"?"on":""}">Lecturers</button></div>`;
+const tabs=()=>`<div class="sw" style="justify-content:flex-start;margin:0 0 12px"><button data-t="p" class="${AT==="p"?"on":""}">Programmes</button><button data-t="l" class="${AT==="l"?"on":""}">Lecturers</button></div>`;
 const wireTabs=()=>app.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{AT=b.dataset.t;admin(HEAD)});
 const wireLc=()=>app.querySelectorAll(".lc").forEach(s=>s.onchange=async()=>{const {error}=await sb.from("courses").update({lecturer_id:s.value||null}).eq("id",s.dataset.id);s.style.outline=error?"2px solid var(--bad)":"2px solid var(--gold)";if(error)alert(error.message)});
 function cascade(r,cb){const P=r.querySelector(".cp"),S=r.querySelector(".cs"),D=r.querySelector(".cd");
@@ -301,7 +312,7 @@ async function hview(cls,user){
 }
 async function classesUI(){
  const c=document.createElement("div");c.className="card";
- const {data:cl,error}=await sb.from("classes").select("id,level,session,semester,hoc_id,departments(name),programmes(name),class_members(student_id,status,profiles(full_name,matric_no))").order("session",{ascending:false});
+ const {data:cl,error}=await sb.from("classes").select("id,level,session,semester,hoc_id,departments(name),programmes(name),class_members(student_id,status,profiles(full_name,matric_no))").eq("programme_id",DATA[0].id).order("session",{ascending:false});
  const nm=m=>`${esc(m.profiles&&m.profiles.full_name)} (${esc(m.profiles&&m.profiles.matric_no)})`;
  c.innerHTML=`<h2>Create a class</h2><div class="mu">One class = department, programme, level, session and semester.</div>
  ${fld("Programme",`<select id="kp">${opts(DATA,"id","name")}</select>`)}${fld("School",'<select id="ks"></select>')}${fld("Department",'<select id="kd"></select>')}${fld("Level",'<select id="kl"></select>')}
@@ -347,6 +358,31 @@ async function questionsUI(){
    if(error)return Q("#qe").textContent=error.message;DATA.find(x=>x.id===Q("#qp").value).signup_questions=cur.map(q=>({...q}));Q("#qe").style.color="var(--navy)";Q("#qe").textContent="Saved. New registrations will use these questions."}};
  const load=()=>{const p=DATA.find(x=>x.id===Q("#qp").value),a=p&&p.signup_questions;cur=Array.isArray(a)&&a.length&&typeof a[0]==="object"?a.map(q=>({...q})):[];Q("#qe").textContent="";render()};
  Q("#qp").onchange=load;load();
+}
+
+async function schoolsUI(){
+ const P=DATA[0],c=document.createElement("div");c.className="card";
+ c.innerHTML=`<h2>Schools and departments</h2><div class="mu">This block starts empty. Add the schools this programme runs, then their departments and levels. Removing works only when nothing uses it.</div><div id="sl"></div><div class="err" id="se"></div>`;
+ app.appendChild(c);const Q=s=>c.querySelector(s);
+ const go=async f=>{Q("#se").textContent="";try{await f();admin(HEAD)}catch(e){Q("#se").textContent=/foreign key/.test(e.message)?"Cannot remove: courses, classes or lecturers still use it.":e.message}};
+ const ok=async q=>{const {error}=await q;if(error)throw error};
+ Q("#sl").innerHTML=P.schools.map(s=>`<div class="it" data-s="${esc(s.id)}" data-n="${s.departments.length}"><div style="display:flex;gap:6px"><input class="sn" value="${esc(s.name)}"><input class="sk" value="${esc(s.code||"")}" placeholder="Code" maxlength="8" style="width:90px"></div>
+  <div style="display:flex;gap:6px;margin-top:6px"><button class="btn ss" style="width:auto">Save</button><button class="btn sd" style="width:auto">Remove school</button></div>
+  ${s.departments.map(d=>`<div class="mu" data-d="${esc(d.id)}" style="margin-top:8px"><input class="dn2" value="${esc(d.name)}" style="width:55%"><input class="dk2" value="${esc(d.code||"")}" placeholder="Code" maxlength="8" style="width:70px"> <u class="ds" style="cursor:pointer">save</u> · <u class="dd" style="cursor:pointer">remove</u></div>`).join("")}
+  <div style="display:flex;gap:6px;margin-top:10px"><input class="nd" placeholder="New department name"><input class="ndk" placeholder="Code" maxlength="8" style="width:80px"><button class="btn na2" style="width:auto">Add</button></div></div>`).join("")||'<div class="mu">No schools yet.</div>'
+  +`<h3 style="margin:14px 0 4px">Add a school</h3><input id="ns" placeholder="School name"><input id="nk" placeholder="Short code, e.g. SOL" maxlength="8"><button class="btn" id="na" style="margin-top:8px">Add school</button>
+  <h3 style="margin:18px 0 4px">Levels</h3><div id="lv">${P.levels.map(l=>`<span class="badge" style="margin-right:6px">${esc(l.label)} <u class="lx" data-l="${esc(l.id)}" style="cursor:pointer">remove</u></span>`).join("")||'<div class="mu">No levels yet.</div>'}</div>
+  <div style="display:flex;gap:6px;margin-top:8px"><input id="nl" placeholder="e.g. 100" maxlength="4" style="width:100px"><button class="btn" id="nla" style="width:auto">Add level</button></div>`;
+ Q("#na").onclick=()=>go(async()=>{const n=Q("#ns").value.trim();if(!n)throw new Error("Type the school name.");await ok(sb.from("schools").insert({programme_id:P.id,name:n,code:Q("#nk").value.trim().toUpperCase()||null}))});
+ Q("#nla").onclick=()=>go(async()=>{const n=Q("#nl").value.trim();if(!n)throw new Error("Type the level, e.g. 100.");await ok(sb.from("levels").insert({programme_id:P.id,label:n}))});
+ c.querySelectorAll(".lx").forEach(u=>u.onclick=()=>go(async()=>ok(sb.from("levels").delete().eq("id",u.dataset.l))));
+ c.querySelectorAll(".it[data-s]").forEach(r=>{const id=r.dataset.s;
+  r.querySelector(".ss").onclick=()=>go(async()=>ok(sb.from("schools").update({name:r.querySelector(".sn").value.trim(),code:r.querySelector(".sk").value.trim().toUpperCase()||null}).eq("id",id)));
+  r.querySelector(".sd").onclick=()=>{if(confirm(+r.dataset.n?`This school has ${r.dataset.n} department(s). Remove the school and its departments?`:"Remove this school?"))go(async()=>ok(sb.from("schools").delete().eq("id",id)))};
+  r.querySelector(".na2").onclick=()=>go(async()=>{const n=r.querySelector(".nd").value.trim();if(!n)throw new Error("Type the department name.");await ok(sb.from("departments").insert({school_id:id,name:n,code:r.querySelector(".ndk").value.trim().toUpperCase()||null}))});
+  r.querySelectorAll("[data-d]").forEach(d=>{const did=d.dataset.d;
+   d.querySelector(".ds").onclick=()=>go(async()=>ok(sb.from("departments").update({name:d.querySelector(".dn2").value.trim(),code:d.querySelector(".dk2").value.trim().toUpperCase()||null}).eq("id",did)));
+   d.querySelector(".dd").onclick=()=>{if(confirm("Remove this department?"))go(async()=>ok(sb.from("departments").delete().eq("id",did)))}})});
 }
 
 async function boot(){
