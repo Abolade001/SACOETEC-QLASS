@@ -76,7 +76,7 @@ function wire(p,hasD,lvl){
  const fp=()=>{const pr=DATA.find(x=>x.id===P.value);let sc=pr?pr.schools:[];if(gen())sc=sc.filter(s=>s.name==="School of Education");S.innerHTML=opts(sc,"id","name");fs()};
  P.onchange=fp;S.onchange=fs;if(p==="c")$("ck").onchange=fp;fp();
 }
-let OPEN=null,WS="s",ALL=[];
+let OPEN=null,WS="r",ALL=[],PEND={};
 async function admin(head){
  HEAD=head;
  const {data,error}=await sb.from("programmes").select("id,code,name,is_open,signup_questions,levels(id,label),schools(id,name,code,departments(id,name,code))").order("name");
@@ -84,13 +84,14 @@ async function admin(head){
  ALL=data;DATA=data;
  const {data:st}=await sb.from("profiles").select("id,full_name,staff_id,role,department_id,also_lecturer").not("staff_id","is",null).order("staff_id");STAFF=st||[];
  if(AT==="l")return lecturersUI(head);
+ const {data:pm}=await sb.from("class_members").select("class_id,classes!inner(programme_id)").eq("status","pending");PEND={};(pm||[]).forEach(m=>{const k=m.classes.programme_id;PEND[k]=(PEND[k]||0)+1});
  const nd=x=>x.schools.reduce((a,s)=>a+s.departments.length,0),P=OPEN&&ALL.find(x=>x.id===OPEN);
  if(!P){OPEN=null;
   app.innerHTML=head+tabs()+`<div class="card"><h2>Programme blocks</h2><div class="mu">Each block holds its own schools, departments, levels, courses, classes and sign-up questions. A block stays closed to students until you open it.</div></div>
-  <div class="tiles">${ALL.map(x=>`<div class="tile" data-o="${esc(x.id)}" style="cursor:pointer"><h2>${esc(x.name)}</h2><span class="badge">${x.is_open?"Open for registration":"Closed"}</span><div class="mu" style="margin-top:6px">${nd(x)} departments · ${x.levels.length} levels</div><div class="mu">Tap to open this block</div></div>`).join("")}</div>`;
-  wireTabs();app.querySelectorAll("[data-o]").forEach(t=>t.onclick=()=>{OPEN=t.dataset.o;WS="s";admin(HEAD)});return}
+  <div class="tiles">${ALL.map(x=>`<div class="tile" data-o="${esc(x.id)}" style="cursor:pointer"><h2>${esc(x.name)}</h2><span class="badge">${x.is_open?"Open for registration":"Closed"}</span>${PEND[x.id]?`<span class="badge" style="background:var(--gold);margin-left:6px">${PEND[x.id]} waiting approval</span>`:""}<div class="mu" style="margin-top:6px">${nd(x)} departments · ${x.levels.length} levels</div><div class="mu">Tap to open this block</div></div>`).join("")}</div>`;
+  wireTabs();app.querySelectorAll("[data-o]").forEach(t=>t.onclick=()=>{OPEN=t.dataset.o;WS="r";admin(HEAD)});return}
  DATA=[P];
- const SEC={s:"Schools, departments, levels",c:"Courses",k:"Classes",h:"Heads of Department",q:"Sign-up questions"};
+ const SEC={r:`Students${PEND[P.id]?" ("+PEND[P.id]+" waiting)":""}`,s:"Schools, departments, levels",c:"Courses",k:"Classes",h:"Heads of Department",q:"Sign-up questions"};
  app.innerHTML=head+tabs()+`<div class="card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn" id="bk0" style="width:auto;background:var(--card);color:var(--navy);border-color:var(--navy)">← All programmes</button><h2 style="margin:0">${esc(P.name)}</h2><span class="badge">${P.is_open?"Open for registration":"Closed"}</span></div>
   <button class="btn" id="opn" style="margin-top:10px">${P.is_open?"Close registration":"Open registration for students"}</button><div class="err" id="ope"></div></div>
   <div class="sw" style="justify-content:flex-start;flex-wrap:wrap;margin:0 0 12px">${Object.entries(SEC).map(([k,v])=>`<button data-w="${k}" class="${WS===k?"on":""}">${esc(v)}</button>`).join("")}</div>`;
@@ -100,7 +101,7 @@ async function admin(head){
   if(!P.is_open){const q=Array.isArray(P.signup_questions)&&P.signup_questions.some(z=>z&&typeof z==="object");
    if(!nd(P)||!P.levels.length||!q)return e.textContent="Before opening: add at least one department, one level and the sign-up questions."}
   const {error}=await sb.from("programmes").update({is_open:!P.is_open}).eq("id",P.id);error?e.textContent=error.message:admin(HEAD)};
- if(WS==="s")return schoolsUI();if(WS==="k")return classesUI();if(WS==="h")return hodUI();if(WS==="q")return questionsUI();return coursesUI();
+ if(WS==="r")return studentsUI();if(WS==="s")return schoolsUI();if(WS==="k")return classesUI();if(WS==="h")return hodUI();if(WS==="q")return questionsUI();return coursesUI();
 }
 async function coursesUI(){
  const {data:cs,error:ce}=await sb.from("courses").select("id,kind,level,study_mode,code,title,department_id,lecturer_id,departments(name,schools(name,programmes(id,name)))").order("code").limit(500);
@@ -383,6 +384,35 @@ async function schoolsUI(){
   r.querySelectorAll("[data-d]").forEach(d=>{const did=d.dataset.d;
    d.querySelector(".ds").onclick=()=>go(async()=>ok(sb.from("departments").update({name:d.querySelector(".dn2").value.trim(),code:d.querySelector(".dk2").value.trim().toUpperCase()||null}).eq("id",did)));
    d.querySelector(".dd").onclick=()=>{if(confirm("Remove this department?"))go(async()=>ok(sb.from("departments").delete().eq("id",did)))}})});
+}
+
+async function studentsUI(){
+ const P=DATA[0],c=document.createElement("div");
+ const [{data:ss,error},{data:ms},{data:cl}]=await Promise.all([
+  sb.from("profiles").select("id,full_name,matric_no,phone,entry_mode,signup_answers,created_at").eq("role","student").eq("programme_id",P.id).order("created_at",{ascending:false}),
+  sb.from("class_members").select("student_id,status,class_id,classes!inner(id,level,session,semester,programme_id,departments(name))").eq("classes.programme_id",P.id),
+  sb.from("classes").select("id,level,session,semester,departments(name)").eq("programme_id",P.id).order("session",{ascending:false})]);
+ const nm={};P.schools.forEach(s=>{nm[s.id]=s.name;s.departments.forEach(d=>nm[d.id]=d.name)});nm.UTME="UTME";nm.DE="Direct Entry";
+ const qs=Array.isArray(P.signup_questions)?P.signup_questions:[],lab=k=>{const q=qs.find(x=>x&&x.key===k);return q?q.label:k};
+ const mem=id=>(ms||[]).filter(m=>m.student_id===id),cn=k=>`${esc(k.departments.name)} · ${esc(k.level)} level · ${esc(k.session)} ${esc(k.semester)}`;
+ const all=ss||[],waiting=all.filter(s=>{const m=mem(s.id);return !m.length||m.some(x=>x.status==="pending")});
+ let mode=waiting.length?"w":"a",q="";
+ c.innerHTML=`<div class="card"><h2>Student registrations</h2><div class="mu">Students who registered under ${esc(P.name)}. Approve or deny them here. Heads of Class can also approve their own classmates.</div>${error?`<div class="err">${esc(error.message)}</div>`:""}
+ <div class="sw" style="justify-content:flex-start;margin:10px 0"><button id="mw">Waiting (${waiting.length})</button><button id="ma">All (${all.length})</button></div><input id="sq" placeholder="Search by name or matric number"><div id="sl2"></div><div class="err" id="sx"></div></div>`;
+ app.appendChild(c);const Q=s=>c.querySelector(s);
+ const go=async f=>{Q("#sx").textContent="";try{await f();admin(HEAD)}catch(e){Q("#sx").textContent=e.message}};
+ const draw=()=>{Q("#mw").className=mode==="w"?"on":"";Q("#ma").className=mode==="a"?"on":"";
+  const L=(mode==="w"?waiting:all).filter(s=>(s.full_name+" "+s.matric_no).toLowerCase().includes(q));
+  Q("#sl2").innerHTML=L.map(s=>{const m=mem(s.id),A=s.signup_answers||{};
+   return `<div class="it" data-s="${esc(s.id)}"><b>${esc(s.full_name)}</b> <span class="mu">${esc(s.matric_no)} · ${esc(s.phone||"no phone")}</span>
+   <div class="mu">${Object.keys(A).filter(k=>A[k]).map(k=>`${esc(lab(k))}: ${esc(nm[A[k]]||A[k])}`).join(" · ")}</div>
+   ${m.map(x=>`<div style="margin-top:6px" data-c="${esc(x.class_id)}">${cn(x.classes)} — <b>${esc(x.status)}</b>
+     ${x.status!=="approved"?'<button class="btn ap" style="width:auto;padding:6px 12px;margin-left:6px">Approve</button>':""}${x.status==="pending"?'<button class="btn dn" style="width:auto;padding:6px 12px;margin-left:6px;background:var(--card);color:var(--bad);border-color:var(--bad)">Deny</button>':""}</div>`).join("")}
+   ${m.length?"":`<div class="mu" style="margin-top:6px">No class matches their department and level yet. Place them in a class:</div><div style="display:flex;gap:6px;margin-top:6px"><select class="pc">${(cl||[]).map(k=>`<option value="${esc(k.id)}">${cn(k)}</option>`).join("")}</select><button class="btn pl" style="width:auto;white-space:nowrap">Place and approve</button></div>`}</div>`}).join("")||'<div class="mu" style="margin-top:8px">Nobody here.</div>';
+  Q("#sl2").querySelectorAll(".it").forEach(r=>{const sid=r.dataset.s,set=(cid,st)=>go(async()=>{const {error}=await sb.from("class_members").update({status:st}).eq("class_id",cid).eq("student_id",sid);if(error)throw error});
+   r.querySelectorAll("[data-c]").forEach(d=>{const a=d.querySelector(".ap"),n=d.querySelector(".dn");if(a)a.onclick=()=>set(d.dataset.c,"approved");if(n)n.onclick=()=>set(d.dataset.c,"denied")});
+   const pl=r.querySelector(".pl");if(pl)pl.onclick=()=>go(async()=>{const cid=r.querySelector(".pc").value;if(!cid)throw new Error("Create a class for this programme first.");const {error}=await sb.from("class_members").upsert({class_id:cid,student_id:sid,status:"approved"},{onConflict:"class_id,student_id"});if(error)throw error})})};
+ Q("#mw").onclick=()=>{mode="w";draw()};Q("#ma").onclick=()=>{mode="a";draw()};Q("#sq").oninput=()=>{q=Q("#sq").value.toLowerCase();draw()};draw();
 }
 
 async function boot(){
