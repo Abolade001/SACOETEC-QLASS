@@ -38,16 +38,16 @@ const ROLE={admin:"Administrator",dean:"Dean",sub_dean:"Sub-Dean",hod:"Head of D
 function login(msg){
  $("out").style.display="none";
  app.innerHTML=`<div class="card login"><h2>Sign in</h2><div class="mu">Use the email and password for your DLAMS account.</div>
- <input id="em" type="text" placeholder="Email or Staff ID" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
+ <input id="em" type="text" placeholder="Matric number, Staff ID or email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password">
  <button class="btn" id="go" style="margin-top:8px">Sign in</button><div class="err" id="er">${esc(msg||"")}</div><div class="mu" id="su" style="margin-top:12px;cursor:pointer;text-decoration:underline">New here? Create an account</div></div>`;
  $("su").onclick=()=>signup();
  $("go").onclick=async()=>{
   $("er").textContent="";$("go").disabled=true;
   let em=$("em").value.trim();
-  if(!em.includes("@")){const {data:r}=await sb.rpc("resolve_login",{p_identifier:em});if(!r){$("go").disabled=false;return $("er").textContent="ID not recognised, or this account is inactive."}em=r}
+  if(!em.includes("@")){const {data:r}=await sb.rpc("resolve_login",{p_identifier:em});if(!r&&/^dlams/i.test(em)){$("go").disabled=false;return $("er").textContent="ID not recognised, or this account is inactive."}em=r||mEmail(em)}
   const {error}=await sb.auth.signInWithPassword({email:em,password:$("pw").value});
   $("go").disabled=false;
-  if(error)$("er").textContent=error.message;else boot();
+  if(error)$("er").textContent=/invalid login/i.test(error.message)?"Wrong matric number, ID or password.":/banned|not active/i.test(error.message)?"This account is not active. Contact the administrator.":error.message;else boot();
  };
 }
 
@@ -131,6 +131,7 @@ async function signup(){
  $("bk").onclick=()=>login();
  app.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>regForm(P.find(x=>x.id===b.dataset.p)));
 }
+const mEmail=m=>m.trim().toLowerCase().replace(/[^a-z0-9]+/g,".").replace(/^\.|\.$/g,"")+"@student.dlams.app";
 function regForm(pr){
  if(!pr.is_open){app.innerHTML=`<div class="card login"><h2>${esc(pr.name)} is not open yet</h2><div class="mu">The administrator has not set up or opened ${esc(pr.name)} for registration. Please check back later or contact your school office.</div><button class="btn" id="bk" style="margin-top:12px">Choose a different programme</button></div>`;$("bk").onclick=()=>signup();return}
  const qs=pr.questions&&pr.questions.length&&typeof pr.questions[0]==="object"?pr.questions:[];
@@ -143,25 +144,21 @@ function regForm(pr){
   if(q.type==="level")return fld(lab,`<select id="${id}"><option value="">Choose…</option>${pr.levels.map(l=>`<option>${esc(l)}</option>`).join("")}</select>`);
   if(q.type==="entry_mode")return fld(lab,`<select id="${id}"><option value="">Choose…</option><option value="UTME">UTME</option><option value="DE">Direct Entry</option></select>`);
   return fld(lab,`<input id="${id}">`)}).join("");
- app.innerHTML=`<div class="card login"><h2>${esc(pr.name)} registration</h2><div class="mu">Your answers decide your class. Your Head of Class will approve you.</div>
- <input id="fn" placeholder="Full name"><input id="mt" placeholder="Matric number"><input id="ph" type="tel" placeholder="Phone number"><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password (6+ characters)">${qh}
+ app.innerHTML=`<div class="card login"><h2>${esc(pr.name)} registration</h2><div class="mu">You will sign in with your matric number and password. Your answers decide your class, and your Head of Class will approve you.</div>
+ <input id="fn" placeholder="Full name"><input id="mt" placeholder="Matric number"><input id="ph" type="tel" placeholder="Phone number"><input id="pw" type="password" placeholder="Choose a password (6+ characters)">${qh}
  <button class="btn" id="go" style="margin-top:10px">Register</button><div class="err" id="er"></div><div class="mu" id="bk" style="margin-top:12px;cursor:pointer;text-decoration:underline">Choose a different programme</div></div>`;
  $("bk").onclick=()=>signup();
  const fill=()=>qs.filter(q=>q.type==="department").forEach(q=>{const s=$("q_"+q.key),v=s.value;s.innerHTML=dOpt(q);s.value=v});
  qs.filter(q=>q.type==="school").forEach(q=>$("q_"+q.key).onchange=fill);fill();
  $("go").onclick=async()=>{
-  const mt=$("mt").value.trim().toUpperCase(),fn=$("fn").value.trim(),ph=$("ph").value.trim(),em=$("em").value.trim(),pw=$("pw").value,A={};$("er").textContent="";
-  if(!fn||!mt||!em||pw.length<6)return $("er").textContent="Enter your name, matric number, email and a password of 6 or more characters.";
+  const mt=$("mt").value.trim().toUpperCase(),fn=$("fn").value.trim(),ph=$("ph").value.trim(),pw=$("pw").value,A={};$("er").textContent="";
+  if(!fn||!mt||pw.length<6)return $("er").textContent="Enter your name, matric number and a password of 6 or more characters.";
   for(const q of qs){const v=$("q_"+q.key).value.trim();if(q.required&&!v)return $("er").textContent=`Please answer: ${q.label}`;A[q.key]=v}
-  const em2=qs.find(q=>q.type==="entry_mode"),entry=em2?A[em2.key]||null:null;
   $("go").disabled=true;
-  const {data,error}=await sb.auth.signUp({email:em,password:pw});
-  if(error){$("go").disabled=false;return $("er").textContent=error.message}
-  if(!data.session){$("go").disabled=false;return $("er").textContent="Email confirmation is still switched on in the system settings. Tell the administrator."}
-  const {error:e2}=await sb.from("profiles").insert({id:data.user.id,full_name:fn,matric_no:mt,phone:ph,role:"student",status:"pending",programme_id:pr.id,entry_mode:entry,signup_answers:A});
-  if(e2){$("go").disabled=false;return $("er").textContent=e2.message.includes("matric")?"That matric number is already registered.":e2.message}
-  const {error:e3}=await sb.rpc("register_student",{p_programme:pr.id,p_answers:A});
-  if(e3){$("go").disabled=false;return $("er").textContent=e3.message}
+  const {data,error}=await sb.functions.invoke("student-register",{body:{programme_id:pr.id,full_name:fn,matric_no:mt,phone:ph,password:pw,answers:A}});
+  if(error){$("go").disabled=false;let t=error.message;try{const j=await error.context.json();if(j&&j.error)t=j.error}catch(x){}return $("er").textContent=t}
+  const {error:e2}=await sb.auth.signInWithPassword({email:mEmail(mt),password:pw});
+  if(e2){$("go").disabled=false;return $("er").textContent="Registered, but sign-in failed: "+e2.message}
   boot();
  };
 }
