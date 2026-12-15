@@ -287,20 +287,23 @@ async function student(p,user,head){
  d.querySelectorAll(".it[data-l]").forEach(r=>{const lid=r.dataset.l,o=r.querySelector(".o");r.querySelector(".mk").onclick=()=>mark(lid,r.querySelector(".cd").value.trim(),null,o);r.querySelector(".sc").onclick=()=>scan(t=>mark(t[1],null,t[2],o))});
 }
 async function hview(cls,user){
- const [{data:pend},{data:cc},{data:all},{data:lv}]=await Promise.all([
+ const [{data:pend},{data:cc},{data:all},{data:lv},{data:ros}]=await Promise.all([
   sb.from("class_members").select("student_id,profiles(full_name,matric_no)").eq("class_id",cls.id).eq("status","pending"),
   sb.from("class_courses").select("course_id,courses(id,code,title,kind)").eq("class_id",cls.id),
   sb.from("courses").select("id,code,title").eq("department_id",cls.department_id).eq("level",cls.level).eq("kind","departmental"),
-  sb.from("lectures").select("id,qr_token,ends_at,courses(code,title)").eq("class_id",cls.id).eq("state","live").order("starts_at",{ascending:false}).limit(1)]);
+  sb.from("lectures").select("id,qr_token,ends_at,courses(code,title)").eq("class_id",cls.id).eq("state","live").order("starts_at",{ascending:false}).limit(1),
+  sb.from("class_members").select("student_id,profiles(full_name,matric_no)").eq("class_id",cls.id).eq("status","approved")]);
  const have=new Set((cc||[]).map(x=>x.course_id)),add=(all||[]).filter(c=>!have.has(c.id)),L=(lv||[])[0];let code="";
  if(L){const {data:k}=await sb.from("lecture_codes").select("code").eq("lecture_id",L.id).eq("class_id",cls.id).maybeSingle();code=k?k.code:""}
  const d=document.createElement("div"),re=()=>student(window._p,window._u,window._h);
  d.innerHTML=(L?`<div class="card" style="border:2px solid var(--gold)"><h2>Live: ${esc(L.courses.code)} · ${esc(L.courses.title)}</h2><div style="display:grid;place-items:center;padding:10px"><div id="qr" style="background:#fff;padding:10px;border-radius:12px"></div></div>
   <div class="mu" style="text-align:center">or announce this code</div><div style="font:800 44px ui-monospace,monospace;letter-spacing:10px;text-align:center;color:var(--navy)">${esc(code)}</div><div class="mu" style="text-align:center">Time left <b id="tm"></b></div><button class="btn" id="stp" style="margin-top:10px">Stop and finalise</button><div class="err" id="hm"></div></div>`:"")
  +`<div class="card"><h2>Students waiting (${(pend||[]).length})</h2>${(pend||[]).map(x=>`<div class="it" data-s="${esc(x.student_id)}"><b>${esc(x.profiles&&x.profiles.full_name)}</b> <span class="mu">${esc(x.profiles&&x.profiles.matric_no)}</span><div style="display:flex;gap:6px;margin-top:6px"><button class="btn ap" style="width:auto">Approve</button><button class="btn dn" ${btn2.replace('margin-top:6px;','width:auto;margin-top:0;')}>Deny</button></div></div>`).join("")||'<div class="mu">No one is waiting.</div>'}</div>
+ <div class="card"><h2>Our students (${(ros||[]).length})</h2>${(ros||[]).map(x=>`<div class="it" data-r="${esc(x.student_id)}"><b>${esc(x.profiles&&x.profiles.full_name)}</b> <span class="mu">${esc(x.profiles&&x.profiles.matric_no)}</span><button class="btn rr" ${btn2}>Reset password</button></div>`).join("")||'<div class="mu">No approved students yet.</div>'}</div>
  <div class="card"><h2>Our courses</h2>${(cc||[]).map(x=>`<div class="it"><b>${esc(x.courses.code)}</b> · ${esc(x.courses.title)} <span class="mu">${esc(x.courses.kind)}</span>${x.courses.kind==="departmental"&&!L?`<button class="btn st" data-c="${esc(x.courses.id)}" style="margin-top:6px">Start lecture</button>`:""}</div>`).join("")||'<div class="mu">No courses yet. Add some below.</div>'}<div class="err" id="sm2"></div></div>
  <div class="card"><h2>Courses you can add</h2>${add.map(c=>`<div class="it"><b>${esc(c.code)}</b> · ${esc(c.title)}<button class="btn ad" data-c="${esc(c.id)}" ${btn2}>Add to class</button></div>`).join("")||'<div class="mu">Nothing to add. The administrator or HOD adds departmental courses at your level.</div>'}</div>`;
  app.appendChild(d);
+ d.querySelectorAll(".rr").forEach(b=>b.onclick=()=>resetPw(b.closest(".it").dataset.r));
  if(L){try{new QRCode($("qr"),{text:`DLAMS:${L.id}:${L.qr_token}`,width:170,height:170})}catch(e){}
   const tick=()=>{const s=Math.max(0,Math.ceil((new Date(L.ends_at)-Date.now())/1000));if($("tm"))$("tm").textContent=String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0")};tick();TIMER=setInterval(tick,1000);
   $("stp").onclick=async()=>{$("stp").disabled=true;const {error}=await sb.rpc("finalise_lecture",{p_lecture:L.id});error?$("hm").textContent=error.message:re()}}
@@ -383,6 +386,8 @@ async function schoolsUI(){
    d.querySelector(".dd").onclick=()=>{if(confirm("Remove this department?"))go(async()=>ok(sb.from("departments").delete().eq("id",did)))}})});
 }
 
+async function callFn(name,body){const {data,error}=await sb.functions.invoke(name,{body});if(error){let t=error.message;try{const j=await error.context.json();if(j&&j.error)t=j.error}catch(x){}throw new Error(t)}return data}
+async function resetPw(sid){if(!confirm("Reset this student's password? They must choose a new one when they next sign in."))return;try{const r=await callFn("student-admin",{action:"reset_password",student_id:sid});alert("Temporary password for "+r.matric_no+":\n\n"+r.temp_password+"\n\nGive it to the student privately. It works once and expires in 7 days.")}catch(e){alert(e.message)}}
 async function studentsUI(){
  const P=DATA[0],c=document.createElement("div");
  const [{data:ss,error},{data:ms},{data:cl}]=await Promise.all([
@@ -401,12 +406,12 @@ async function studentsUI(){
  const draw=()=>{Q("#mw").className=mode==="w"?"on":"";Q("#ma").className=mode==="a"?"on":"";
   const L=(mode==="w"?waiting:all).filter(s=>(s.full_name+" "+s.matric_no).toLowerCase().includes(q));
   Q("#sl2").innerHTML=L.map(s=>{const m=mem(s.id),A=s.signup_answers||{};
-   return `<div class="it" data-s="${esc(s.id)}"><b>${esc(s.full_name)}</b> <span class="mu">${esc(s.matric_no)} · ${esc(s.phone||"no phone")}</span>
+   return `<div class="it" data-s="${esc(s.id)}"><b>${esc(s.full_name)}</b> <span class="mu">${esc(s.matric_no)} · ${esc(s.phone||"no phone")}</span> <u class="rs" style="cursor:pointer">reset password</u>
    <div class="mu">${Object.keys(A).filter(k=>A[k]).map(k=>`${esc(lab(k))}: ${esc(nm[A[k]]||A[k])}`).join(" · ")}</div>
    ${m.map(x=>`<div style="margin-top:6px" data-c="${esc(x.class_id)}">${cn(x.classes)} — <b>${esc(x.status)}</b>
      ${x.status!=="approved"?'<button class="btn ap" style="width:auto;padding:6px 12px;margin-left:6px">Approve</button>':""}${x.status==="pending"?'<button class="btn dn" style="width:auto;padding:6px 12px;margin-left:6px;background:var(--card);color:var(--bad);border-color:var(--bad)">Deny</button>':""}</div>`).join("")}
    ${m.length?"":`<div class="mu" style="margin-top:6px">No class matches their department and level yet. Place them in a class:</div><div style="display:flex;gap:6px;margin-top:6px"><select class="pc">${(cl||[]).map(k=>`<option value="${esc(k.id)}">${cn(k)}</option>`).join("")}</select><button class="btn pl" style="width:auto;white-space:nowrap">Place and approve</button></div>`}</div>`}).join("")||'<div class="mu" style="margin-top:8px">Nobody here.</div>';
-  Q("#sl2").querySelectorAll(".it").forEach(r=>{const sid=r.dataset.s,set=(cid,st)=>go(async()=>{const {error}=await sb.from("class_members").update({status:st}).eq("class_id",cid).eq("student_id",sid);if(error)throw error});
+  Q("#sl2").querySelectorAll(".it").forEach(r=>{const sid=r.dataset.s;{const rb=r.querySelector(".rs");if(rb)rb.onclick=()=>resetPw(sid)}const set=(cid,st)=>go(async()=>{const {error}=await sb.from("class_members").update({status:st}).eq("class_id",cid).eq("student_id",sid);if(error)throw error});
    r.querySelectorAll("[data-c]").forEach(d=>{const a=d.querySelector(".ap"),n=d.querySelector(".dn");if(a)a.onclick=()=>set(d.dataset.c,"approved");if(n)n.onclick=()=>set(d.dataset.c,"denied")});
    const pl=r.querySelector(".pl");if(pl)pl.onclick=()=>go(async()=>{const cid=r.querySelector(".pc").value;if(!cid)throw new Error("Create a class for this programme first.");const {error}=await sb.from("class_members").upsert({class_id:cid,student_id:sid,status:"approved"},{onConflict:"class_id,student_id"});if(error)throw error})})};
  Q("#mw").onclick=()=>{mode="w";draw()};Q("#ma").onclick=()=>{mode="a";draw()};Q("#sq").oninput=()=>{q=Q("#sq").value.toLowerCase();draw()};draw();
